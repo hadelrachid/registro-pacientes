@@ -1,0 +1,1349 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+Clínica Radiológica — Servidor Local Portátil (Python stdlib + SQLite)
+Compatível com Python 3.8+ (incluindo Windows Embeddable Package).
+Zero dependências externas.
+"""
+
+import argparse
+import datetime
+import hashlib
+import hmac
+import io
+import json
+import mimetypes
+import os
+import re
+import secrets
+import sqlite3
+import sys
+import tempfile
+import threading
+import unicodedata
+import urllib.parse
+import urllib.request
+import webbrowser
+import xml.etree.ElementTree as ET
+import zipfile
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+BASE_DIR = Path(__file__).resolve().parent
+if str(BASE_DIR) not in sys.path:
+    sys.path.insert(0, str(BASE_DIR))
+
+from exportar_xlsx import gerar_pacote_anual_zip, gerar_relatorio_xlsx
+
+DATA_DIR = BASE_DIR / "data"
+DB_PATH = DATA_DIR / "radiologia.db"
+BACKUP_DIR = DATA_DIR / "backups"
+ARQUIVOS_DIR = DATA_DIR / "arquivos"
+EXCEL_ORIGEM = DATA_DIR / "REGISTRO DE PACIENTES.xlsx"
+
+APP_VERSION = "v1.0.1"
+MAX_BACKUPS_DIARIOS = 30
+MAX_BACKUPS_MANUAIS = 20
+
+DB_LOCK = threading.RLock()
+ADMIN_TOKENS = set()
+SENHA_ADMIN_PADRAO = "1234"
+ALLOWED_STATIC_DIRS = {"css", "js", "img"}
+ALLOWED_STATIC_FILES = {"index.html", "favicon.ico"}
+
+
+def _hash_senha(senha: str, salt_hex: str = None) -> str:
+    if not salt_hex:
+        salt_hex = secrets.token_hex(16)
+    dk = hashlib.pbkdf2_hmac("sha256", senha.encode("utf-8"), bytes.fromhex(salt_hex), 100_000)
+    return f"{salt_hex}${dk.hex()}"
+
+
+def _verificar_senha(senha: str, armazenado: str) -> bool:
+    try:
+        salt_hex, hash_hex = armazenado.split("$", 1)
+    except ValueError:
+        return False
+    calculado = _hash_senha(senha, salt_hex).split("$", 1)[1]
+    return hmac.compare_digest(calculado, hash_hex)
+
+
+# ============================================================================
+# UTILITÁRIOS
+# ============================================================================
+
+def normalizar_texto(s: str) -> str:
+    s = unicodedata.normalize("NFD", str(s or ""))
+    s = "".join(ch for ch in s if unicodedata.category(ch) != "Mn")
+    return s.strip().lower()
+
+
+def agora_iso() -> str:
+    return datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
+def iso_para_br(iso_str: str) -> str:
+    if not iso_str:
+        return ""
+    s = str(iso_str).strip()
+    m = re.match(r"^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}:\d{2}:\d{2}))?", s)
+    if m:
+        y, mo, d, hms = m.group(1), m.group(2), m.group(3), m.group(4) or "00:00:00"
+        return f"{d}/{mo}/{y} {hms}"
+    return s
+
+
+def converter_data_excel_para_iso(valor) -> str:
+    """Converte serial numérico do Excel, ISO ou DD/MM/AAAA para YYYY-MM-DD HH:MM:SS."""
+    if valor is None or str(valor).strip() == "":
+        return agora_iso()
+
+    s = str(valor).strip()
+
+    # Já está em formato ISO (YYYY-MM-DD HH:MM:SS ou YYYY-MM-DD)
+    m_iso = re.match(r"^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2})(?::(\d{2}))?)?", s)
+    if m_iso:
+        y, mo, d = int(m_iso.group(1)), int(m_iso.group(2)), int(m_iso.group(3))
+        hh = int(m_iso.group(4) or 0)
+        mm = int(m_iso.group(5) or 0)
+        ss = int(m_iso.group(6) or 0)
+        return f"{y:04d}-{mo:02d}-{d:02d} {hh:02d}:{mm:02d}:{ss:02d}"
+
+    # Formato brasileiro (DD/MM/YYYY HH:MM:SS)
+    m_br = re.match(r"^(\d{2})/(\d{2})/(\d{4})(?:[ T](\d{2}):(\d{2})(?::(\d{2}))?)?", s)
+    if m_br:
+        d, mo, y = int(m_br.group(1)), int(m_br.group(2)), int(m_br.group(3))
+        hh = int(m_br.group(4) or 0)
+        mm = int(m_br.group(5) or 0)
+        ss = int(m_br.group(6) or 0)
+        return f"{y:04d}-{mo:02d}-{d:02d} {hh:02d}:{mm:02d}:{ss:02d}"
+
+    # Serial numérico do Excel (base 1899-12-30)
+    try:
+        serial = float(s.replace(",", "."))
+        if serial > 1000:
+            base = datetime.datetime(1899, 12, 30)
+            dt = base + datetime.timedelta(days=serial)
+            return dt.strftime("%Y-%m-%d %H:%M:%S")
+    except ValueError:
+        pass
+
+    return agora_iso()
+
+
+# ============================================================================
+# LEITOR XLSX PURO (STDLIB — SEM DEPENDÊNCIAS EXTERNAS)
+# ============================================================================
+
+def _col_para_indice(col_ref: str) -> int:
+    letras = re.sub(r"[^A-Z]", "", col_ref.upper())
+    idx = 0
+    for ch in letras:
+        idx = idx * 26 + (ord(ch) - ord("A") + 1)
+    return idx - 1
+
+
+def ler_xlsx(caminho: Path) -> dict:
+    """Lê um arquivo .xlsx usando apenas zipfile + xml.etree.ElementTree."""
+    ns = {
+        "m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main",
+        "r": "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
+    }
+    abas = {}
+    with zipfile.ZipFile(caminho, "r") as z:
+        shared_strings = []
+        if "xl/sharedStrings.xml" in z.namelist():
+            sst = ET.fromstring(z.read("xl/sharedStrings.xml"))
+            for si in sst.findall("m:si", ns):
+                texto = "".join(t.text or "" for t in si.findall(".//m:t", ns))
+                shared_strings.append(texto)
+
+        wb = ET.fromstring(z.read("xl/workbook.xml"))
+        rels = ET.fromstring(z.read("xl/_rels/workbook.xml.rels"))
+        rel_map = {rel.attrib["Id"]: rel.attrib["Target"] for rel in rels}
+
+        for sheet in wb.findall(".//m:sheet", ns):
+            nome = sheet.attrib["name"]
+            rid = sheet.attrib[
+                "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
+            ]
+            target = rel_map[rid].lstrip("/")
+            if not target.startswith("xl/"):
+                target = "xl/" + target
+
+            ws = ET.fromstring(z.read(target))
+            linhas = []
+            for row in ws.findall(".//m:sheetData/m:row", ns):
+                celulas = {}
+                max_col = -1
+                for c in row.findall("m:c", ns):
+                    ref = c.attrib.get("r", "")
+                    col_idx = _col_para_indice(ref)
+                    if col_idx > max_col:
+                        max_col = col_idx
+                    tipo = c.attrib.get("t", "")
+                    val = ""
+                    if tipo == "s":
+                        v = c.find("m:v", ns)
+                        if v is not None and v.text is not None:
+                            idx = int(v.text)
+                            val = shared_strings[idx] if 0 <= idx < len(shared_strings) else ""
+                    elif tipo == "inlineStr":
+                        val = "".join(t.text or "" for t in c.findall(".//m:t", ns))
+                    else:
+                        v = c.find("m:v", ns)
+                        if v is not None and v.text is not None:
+                            val = v.text
+                    celulas[col_idx] = val
+
+                if max_col >= 0:
+                    linha = [celulas.get(i, "") for i in range(max_col + 1)]
+                    linhas.append(linha)
+            abas[nome] = linhas
+    return abas
+
+
+def extrair_registros_de_xlsx_bytes(dados: bytes) -> list:
+    """Extrai registros de um arquivo .xlsx (em bytes) para a Área de Estudo sem tocar no banco."""
+    abas = ler_xlsx(io.BytesIO(dados))
+    abas_norm = {normalizar_texto(nome): (nome, linhas) for nome, linhas in abas.items()}
+    alvo = None
+    for chave in ("registros do mes", "todos os registros", "registro"):
+        if chave in abas_norm:
+            alvo = abas_norm[chave][1]
+            break
+    if alvo is None:
+        # fallback: primeira aba com cabeçalho contendo 'paciente' e 'exame'
+        for _, linhas in abas.values():
+            if linhas:
+                cab = " ".join(normalizar_texto(x) for x in linhas[0])
+                if "paciente" in cab and "exame" in cab:
+                    alvo = linhas
+                    break
+    if not alvo or len(alvo) < 2:
+        return []
+
+    resultado = []
+    for idx, linha in enumerate(alvo[1:], start=1):
+        if not linha:
+            continue
+        padded = linha + [""] * (9 - len(linha))
+        col0 = str(padded[0]).strip()
+        col1 = str(padded[1]).strip()
+        col2 = str(padded[2]).strip()
+        if normalizar_texto(col1) == "total" or normalizar_texto(col0) == "total":
+            continue
+        if not col0 and not col2:
+            continue
+        try:
+            num = int(float(col0))
+        except ValueError:
+            num = idx
+        data_iso = converter_data_excel_para_iso(padded[1])
+        try:
+            incid = max(1, int(float(str(padded[7]).strip() or "1")))
+        except ValueError:
+            incid = 1
+        resultado.append({
+            "id": idx,
+            "numero": num,
+            "data_hora": data_iso,
+            "data": iso_para_br(data_iso),
+            "nome": col2,
+            "faa": str(padded[3]).strip(),
+            "medico": str(padded[4]).strip(),
+            "clinica": str(padded[5]).strip(),
+            "exames": str(padded[6]).strip(),
+            "incidencias": incid,
+            "tecnico": str(padded[8]).strip(),
+        })
+    return resultado
+
+
+def extrair_registros_de_arquivo_estudo(nome_arquivo: str, dados: bytes) -> list:
+    """Aceita .xlsx individual ou .zip anual exportado pelo sistema."""
+    nome_low = (nome_arquivo or "").lower()
+    if nome_low.endswith(".zip"):
+        with zipfile.ZipFile(io.BytesIO(dados), "r") as z:
+            nomes_xlsx = sorted(n for n in z.namelist() if n.lower().endswith(".xlsx"))
+            # Se houver 00_Resumo_Anual_*.xlsx, ele já contém todos os registros consolidados
+            consolidado = [n for n in nomes_xlsx if "resumo_anual" in n.lower()]
+            if consolidado:
+                regs = extrair_registros_de_xlsx_bytes(z.read(consolidado[0]))
+                if regs:
+                    return regs
+            todos = []
+            for nx in nomes_xlsx:
+                todos.extend(extrair_registros_de_xlsx_bytes(z.read(nx)))
+            return todos
+    return extrair_registros_de_xlsx_bytes(dados)
+
+
+# ============================================================================
+# BANCO DE DADOS SQLITE + BACKUPS
+# ============================================================================
+
+def abrir_conexao() -> sqlite3.Connection:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(DB_PATH), timeout=10.0)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode = WAL;")
+    conn.execute("PRAGMA synchronous = FULL;")
+    conn.execute("PRAGMA busy_timeout = 5000;")
+    conn.execute("PRAGMA foreign_keys = ON;")
+    return conn
+
+
+def inicializar_banco() -> dict:
+    """Cria tabelas, importa Excel original na 1ª execução e garante backup diário."""
+    with DB_LOCK:
+        conn = abrir_conexao()
+        try:
+            conn.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS registros (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    numero INTEGER NOT NULL,
+                    data_hora TEXT NOT NULL,
+                    nome TEXT NOT NULL,
+                    faa TEXT NOT NULL,
+                    medico TEXT NOT NULL,
+                    clinica TEXT NOT NULL,
+                    exames TEXT NOT NULL,
+                    incidencias INTEGER NOT NULL DEFAULT 1,
+                    tecnico TEXT NOT NULL,
+                    criado_em TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+                    atualizado_em TEXT,
+                    excluido INTEGER NOT NULL DEFAULT 0
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_registros_excluido_data
+                    ON registros(excluido, data_hora);
+                CREATE INDEX IF NOT EXISTS idx_registros_mes_num
+                    ON registros(substr(data_hora, 1, 7), numero);
+
+                CREATE TABLE IF NOT EXISTS cadastros (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    tipo TEXT NOT NULL CHECK(tipo IN ('medico', 'clinica', 'exame', 'tecnico')),
+                    nome TEXT NOT NULL,
+                    ativo INTEGER NOT NULL DEFAULT 1,
+                    UNIQUE(tipo, nome)
+                );
+
+                CREATE TABLE IF NOT EXISTS meta (
+                    chave TEXT PRIMARY KEY,
+                    valor TEXT NOT NULL
+                );
+                """
+            )
+            conn.commit()
+
+            if not conn.execute("SELECT valor FROM meta WHERE chave = 'admin_senha_hash'").fetchone():
+                conn.execute(
+                    "INSERT INTO meta (chave, valor) VALUES ('admin_senha_hash', ?)",
+                    (_hash_senha(SENHA_ADMIN_PADRAO),),
+                )
+                conn.execute(
+                    "INSERT OR REPLACE INTO meta (chave, valor) VALUES ('admin_senha_padrao', '1')"
+                )
+                conn.commit()
+
+            importados = 0
+            ja_importado = conn.execute(
+                "SELECT valor FROM meta WHERE chave = 'importacao_excel'"
+            ).fetchone()
+
+            if not ja_importado and EXCEL_ORIGEM.exists():
+                total_atual = conn.execute("SELECT COUNT(*) FROM registros").fetchone()[0]
+                if total_atual == 0:
+                    importados = importar_excel_para_banco(conn, EXCEL_ORIGEM)
+                    conn.execute(
+                        "INSERT OR REPLACE INTO meta (chave, valor) VALUES ('importacao_excel', ?)",
+                        (f"{agora_iso()} ({importados} registros)",),
+                    )
+                    conn.commit()
+        finally:
+            conn.close()
+
+        backup_path = garantir_backup_diario()
+        return {"importados": importados, "backup": str(backup_path) if backup_path else None}
+
+
+def importar_excel_para_banco(conn: sqlite3.Connection, caminho_xlsx: Path) -> int:
+    """Importa cadastros e registros da planilha Excel original."""
+    abas = ler_xlsx(caminho_xlsx)
+    abas_norm = {normalizar_texto(nome): linhas for nome, linhas in abas.items()}
+
+    mapa_cadastros = {
+        "medicos": "medico",
+        "clinica": "clinica",
+        "exames": "exame",
+        "tecnicos": "tecnico",
+    }
+
+    for aba_chave, tipo in mapa_cadastros.items():
+        linhas = abas_norm.get(aba_chave, [])
+        for linha in linhas[1:]:  # pula cabeçalho
+            if not linha:
+                continue
+            valor = str(linha[0]).strip()
+            if valor:
+                conn.execute(
+                    "INSERT OR IGNORE INTO cadastros (tipo, nome, ativo) VALUES (?, ?, 1)",
+                    (tipo, valor),
+                )
+
+    linhas_reg = abas_norm.get("registro", [])
+    inseridos = 0
+    for linha in linhas_reg[1:]:
+        if not linha or str(linha[0]).strip() == "":
+            continue
+        padded = linha + [""] * (9 - len(linha))
+        try:
+            num = int(float(str(padded[0]).strip()))
+        except ValueError:
+            num = inseridos + 1
+
+        data_iso = converter_data_excel_para_iso(padded[1])
+        nome = str(padded[2]).strip()
+        faa = str(padded[3]).strip()
+        medico = str(padded[4]).strip()
+        clinica = str(padded[5]).strip()
+        exames = str(padded[6]).strip()
+        try:
+            incid = max(1, int(float(str(padded[7]).strip() or "1")))
+        except ValueError:
+            incid = 1
+        tecnico = str(padded[8]).strip()
+
+        if not nome and not faa:
+            continue
+
+        conn.execute(
+            """
+            INSERT INTO registros (numero, data_hora, nome, faa, medico, clinica, exames, incidencias, tecnico)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (num, data_iso, nome, faa, medico, clinica, exames, incid, tecnico),
+        )
+        # Garante que os valores já usados nos registros existam na tabela de cadastros
+        for tipo, val in (("medico", medico), ("clinica", clinica), ("exame", exames), ("tecnico", tecnico)):
+            if val:
+                conn.execute(
+                    "INSERT OR IGNORE INTO cadastros (tipo, nome, ativo) VALUES (?, ?, 1)",
+                    (tipo, val),
+                )
+        inseridos += 1
+
+    return inseridos
+
+
+def _limpar_backups_antigos() -> None:
+    diarios = sorted(BACKUP_DIR.glob("radiologia_????-??-??.db"))
+    for velho in diarios[:-MAX_BACKUPS_DIARIOS]:
+        try:
+            velho.unlink()
+        except OSError:
+            pass
+
+    manuais = sorted(BACKUP_DIR.glob("radiologia_manual_*.db"))
+    for velho in manuais[:-MAX_BACKUPS_MANUAIS]:
+        try:
+            velho.unlink()
+        except OSError:
+            pass
+
+
+def criar_backup(manual: bool = False) -> Path:
+    """Cria cópia íntegra do banco usando VACUUM INTO (seguro mesmo com o banco aberto)."""
+    with DB_LOCK:
+        BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+        agora = datetime.datetime.now()
+        if manual:
+            nome = f"radiologia_manual_{agora.strftime('%Y-%m-%d_%H-%M-%S')}.db"
+        else:
+            nome = f"radiologia_{agora.strftime('%Y-%m-%d')}.db"
+
+        destino = BACKUP_DIR / nome
+        tmp_destino = BACKUP_DIR / (nome + ".tmp")
+        if tmp_destino.exists():
+            tmp_destino.unlink()
+
+        conn = abrir_conexao()
+        try:
+            # VACUUM INTO cria uma cópia autocontida e íntegra (sem precisar dos arquivos -wal/-shm)
+            sql_path = str(tmp_destino).replace("'", "''")
+            conn.execute(f"VACUUM INTO '{sql_path}'")
+        finally:
+            conn.close()
+
+        os.replace(str(tmp_destino), str(destino))
+        _limpar_backups_antigos()
+        return destino
+
+
+def garantir_backup_diario() -> Path:
+    hoje = datetime.datetime.now().strftime("%Y-%m-%d")
+    destino = BACKUP_DIR / f"radiologia_{hoje}.db"
+    if not destino.exists():
+        return criar_backup(manual=False)
+    return destino
+
+
+def listar_info_backups() -> dict:
+    BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+    arquivos = sorted(
+        BACKUP_DIR.glob("radiologia_*.db"),
+        key=lambda p: p.stat().st_mtime,
+        reverse=True,
+    )
+    ultimo = None
+    if arquivos:
+        st = arquivos[0].stat()
+        ultimo = {
+            "arquivo": arquivos[0].name,
+            "data": datetime.datetime.fromtimestamp(st.st_mtime).strftime("%d/%m/%Y %H:%M:%S"),
+            "tamanho_kb": round(st.st_size / 1024, 1),
+        }
+    return {"total": len(arquivos), "ultimo": ultimo}
+
+
+def serializar_registro(row: sqlite3.Row) -> dict:
+    return {
+        "id": row["id"],
+        "numero": row["numero"],
+        "data_hora": row["data_hora"],
+        "data": iso_para_br(row["data_hora"]),
+        "nome": row["nome"],
+        "faa": row["faa"],
+        "medico": row["medico"],
+        "clinica": row["clinica"],
+        "exames": row["exames"],
+        "incidencias": row["incidencias"],
+        "tecnico": row["tecnico"],
+    }
+
+
+def obter_proximo_numero(conn: sqlite3.Connection, mes_iso: str = None) -> int:
+    """Retorna o próximo número sequencial dentro do mês (reinicia em 1 a cada mês)."""
+    if not mes_iso:
+        mes_iso = datetime.datetime.now().strftime("%Y-%m")
+    row = conn.execute(
+        "SELECT COALESCE(MAX(numero), 0) AS max_num FROM registros WHERE substr(data_hora, 1, 7) = ?",
+        (mes_iso,),
+    ).fetchone()
+    return int(row["max_num"]) + 1
+
+
+# ============================================================================
+# SERVIDOR HTTP + API REST
+# ============================================================================
+
+class RadiologiaHandler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, format, *args):
+        # Log enxuto no console
+        sys.stdout.write(f"[{datetime.datetime.now().strftime('%H:%M:%S')}] {format % args}\n")
+        sys.stdout.flush()
+
+    def _enviar_json(self, dados: dict, status: int = HTTPStatus.OK):
+        corpo = json.dumps(dados, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(corpo)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(corpo)
+
+    def _ler_json(self) -> dict:
+        tamanho = int(self.headers.get("Content-Length", "0") or "0")
+        if tamanho <= 0:
+            return {}
+        bruto = self.rfile.read(tamanho)
+        return json.loads(bruto.decode("utf-8"))
+
+    def _eh_admin(self) -> bool:
+        token = (self.headers.get("X-Admin-Token") or "").strip()
+        return bool(token) and token in ADMIN_TOKENS
+
+    def _exigir_admin(self) -> bool:
+        if not self._eh_admin():
+            self._enviar_json(
+                {"ok": False, "erro": "Acesso restrito ao administrador. Faça login na aba Admin."},
+                HTTPStatus.UNAUTHORIZED,
+            )
+            return False
+        return True
+
+    def _servir_arquivo_estatico(self, caminho_url: str):
+        limpo = urllib.parse.unquote(caminho_url.split("?", 1)[0]).lstrip("/")
+        if limpo == "":
+            limpo = "index.html"
+
+        partes = Path(limpo).parts
+        if not partes or ".." in partes:
+            self.send_error(HTTPStatus.FORBIDDEN, "Acesso negado")
+            return
+
+        permitido = (
+            (len(partes) == 1 and partes[0] in ALLOWED_STATIC_FILES)
+            or (len(partes) >= 2 and partes[0] in ALLOWED_STATIC_DIRS)
+        )
+        if not permitido:
+            self.send_error(HTTPStatus.FORBIDDEN, "Acesso negado")
+            return
+
+        arquivo = (BASE_DIR / limpo).resolve()
+        if not str(arquivo).startswith(str(BASE_DIR)) or not arquivo.is_file():
+            self.send_error(HTTPStatus.NOT_FOUND, "Arquivo não encontrado")
+            return
+
+        mime, _ = mimetypes.guess_type(str(arquivo))
+        if not mime:
+            mime = "application/octet-stream"
+        if mime.startswith("text/") or mime in ("application/javascript", "application/json"):
+            mime += "; charset=utf-8"
+
+        conteudo = arquivo.read_bytes()
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", mime)
+        self.send_header("Content-Length", str(len(conteudo)))
+        self.send_header("Cache-Control", "no-cache")
+        self.end_headers()
+        self.wfile.write(conteudo)
+
+    # ---------- GET ----------
+    def do_GET(self):
+        parsed = urllib.parse.urlsplit(self.path)
+        rota = parsed.path
+        qs = urllib.parse.parse_qs(parsed.query)
+
+        try:
+            if rota == "/api/status":
+                with DB_LOCK:
+                    conn = abrir_conexao()
+                    try:
+                        total = conn.execute(
+                            "SELECT COUNT(*) FROM registros WHERE excluido = 0"
+                        ).fetchone()[0]
+                        prox = obter_proximo_numero(conn)
+                        imp = conn.execute(
+                            "SELECT valor FROM meta WHERE chave = 'importacao_excel'"
+                        ).fetchone()
+                    finally:
+                        conn.close()
+                    bkp = listar_info_backups()
+                self._enviar_json({
+                    "ok": True,
+                    "app": "clinica-radiologica-sqlite",
+                    "versao": APP_VERSION,
+                    "banco": DB_PATH.name,
+                    "total_registros": total,
+                    "proximo_numero": prox,
+                    "mes_atual": datetime.datetime.now().strftime("%m/%Y"),
+                    "backups": bkp,
+                    "importacao_excel": imp["valor"] if imp else None,
+                })
+                return
+
+            if rota == "/api/registros":
+                with DB_LOCK:
+                    conn = abrir_conexao()
+                    try:
+                        rows = conn.execute(
+                            """
+                            SELECT id, numero, data_hora, nome, faa, medico, clinica, exames, incidencias, tecnico
+                            FROM registros
+                            WHERE excluido = 0
+                            ORDER BY substr(data_hora, 1, 7) ASC, numero ASC, id ASC
+                            """
+                        ).fetchall()
+                        prox = obter_proximo_numero(conn)
+                    finally:
+                        conn.close()
+                self._enviar_json({
+                    "ok": True,
+                    "registros": [serializar_registro(r) for r in rows],
+                    "proximo_numero": prox,
+                    "mes_atual": datetime.datetime.now().strftime("%m/%Y"),
+                })
+                return
+
+            if rota == "/api/admin/status":
+                with DB_LOCK:
+                    conn = abrir_conexao()
+                    try:
+                        padrao = conn.execute(
+                            "SELECT valor FROM meta WHERE chave = 'admin_senha_padrao'"
+                        ).fetchone()
+                    finally:
+                        conn.close()
+                self._enviar_json({
+                    "ok": True,
+                    "autenticado": self._eh_admin(),
+                    "senha_padrao": (padrao["valor"] == "1") if padrao else True,
+                })
+                return
+
+            if rota == "/api/cadastros":
+                incluir_inativos = qs.get("todos", ["0"])[0] == "1"
+                with DB_LOCK:
+                    conn = abrir_conexao()
+                    try:
+                        if incluir_inativos:
+                            rows = conn.execute(
+                                "SELECT id, tipo, nome, ativo FROM cadastros ORDER BY tipo, nome COLLATE NOCASE"
+                            ).fetchall()
+                        else:
+                            rows = conn.execute(
+                                "SELECT id, tipo, nome, ativo FROM cadastros WHERE ativo = 1 ORDER BY tipo, nome COLLATE NOCASE"
+                            ).fetchall()
+                    finally:
+                        conn.close()
+                agrupado = {"medico": [], "clinica": [], "exame": [], "tecnico": []}
+                for r in rows:
+                    agrupado[r["tipo"]].append({
+                        "id": r["id"],
+                        "nome": r["nome"],
+                        "ativo": bool(r["ativo"]),
+                    })
+                self._enviar_json({"ok": True, "cadastros": agrupado})
+                return
+
+            if rota == "/api/exportar/ano-zip":
+                ano = (qs.get("ano", [""])[0] or "").strip()
+                with DB_LOCK:
+                    conn = abrir_conexao()
+                    try:
+                        rows = conn.execute(
+                            """
+                            SELECT id, numero, data_hora, nome, faa, medico, clinica, exames, incidencias, tecnico
+                            FROM registros
+                            WHERE excluido = 0
+                            ORDER BY substr(data_hora, 1, 7) ASC, numero ASC, id ASC
+                            """
+                        ).fetchall()
+                    finally:
+                        conn.close()
+
+                lista = [serializar_registro(r) for r in rows]
+                if not ano:
+                    anos = sorted({
+                        m.group(2)
+                        for r in lista
+                        for m in [re.search(r"(\d{2})/(\d{4})", str(r.get("data", "")))]
+                        if m
+                    })
+                    ano = anos[-1] if anos else str(datetime.datetime.now().year)
+
+                regs_do_ano = [
+                    r for r in lista
+                    if re.search(rf"\d{{2}}/{re.escape(ano)}\b", str(r.get("data", "")))
+                ]
+                if not regs_do_ano:
+                    self._enviar_json(
+                        {"ok": False, "erro": f"Nenhum registro encontrado para o ano {ano}."},
+                        HTTPStatus.NOT_FOUND,
+                    )
+                    return
+
+                zip_bytes, nome_zip = gerar_pacote_anual_zip(regs_do_ano, ano)
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", "application/zip")
+                self.send_header("Content-Disposition", f'attachment; filename="{nome_zip}"')
+                self.send_header("Content-Length", str(len(zip_bytes)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(zip_bytes)
+                return
+
+            if rota == "/api/exportar/excel":
+                mes = (qs.get("mes", [""])[0] or "").strip()
+                tec = (qs.get("tecnico", [""])[0] or "").strip()
+                cli = (qs.get("clinica", [""])[0] or "").strip()
+                with DB_LOCK:
+                    conn = abrir_conexao()
+                    try:
+                        rows = conn.execute(
+                            """
+                            SELECT id, numero, data_hora, nome, faa, medico, clinica, exames, incidencias, tecnico
+                            FROM registros
+                            WHERE excluido = 0
+                            ORDER BY substr(data_hora, 1, 7) ASC, numero ASC, id ASC
+                            """
+                        ).fetchall()
+                    finally:
+                        conn.close()
+
+                lista = [serializar_registro(r) for r in rows]
+                filtrados = []
+                for r in lista:
+                    if mes:
+                        m = re.search(r"(\d{2})/(\d{4})", str(r.get("data", "")))
+                        if not m or f"{m.group(1)}/{m.group(2)}" != mes:
+                            continue
+                    if tec and str(r.get("tecnico", "")).strip() != tec:
+                        continue
+                    if cli and str(r.get("clinica", "")).strip() != cli:
+                        continue
+                    filtrados.append(r)
+
+                xlsx_bytes, nome_arq = gerar_relatorio_xlsx(
+                    filtrados, mes=mes, tecnico=tec, clinica=cli
+                )
+                nome_ascii = unicodedata.normalize("NFKD", nome_arq).encode("ascii", "ignore").decode("ascii") or "Relatorio.xlsx"
+                self.send_response(HTTPStatus.OK)
+                self.send_header(
+                    "Content-Type",
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                )
+                self.send_header("Content-Disposition", f'attachment; filename="{nome_ascii}"')
+                self.send_header("Content-Length", str(len(xlsx_bytes)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(xlsx_bytes)
+                return
+
+            if rota == "/api/backup/download":
+                with DB_LOCK:
+                    fd, tmp_name = tempfile.mkstemp(suffix=".db")
+                    os.close(fd)
+                    os.unlink(tmp_name)
+                    try:
+                        conn = abrir_conexao()
+                        try:
+                            sql_path = tmp_name.replace("'", "''")
+                            conn.execute(f"VACUUM INTO '{sql_path}'")
+                        finally:
+                            conn.close()
+                        dados = Path(tmp_name).read_bytes()
+                    finally:
+                        if os.path.exists(tmp_name):
+                            os.unlink(tmp_name)
+
+                nome_arq = f"radiologia_backup_{datetime.datetime.now().strftime('%Y-%m-%d_%H-%M')}.db"
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header("Content-Disposition", f'attachment; filename="{nome_arq}"')
+                self.send_header("Content-Length", str(len(dados)))
+                self.end_headers()
+                self.wfile.write(dados)
+                return
+
+            self._servir_arquivo_estatico(rota)
+        except Exception as e:
+            self._enviar_json({"ok": False, "erro": str(e)}, HTTPStatus.INTERNAL_SERVER_ERROR)
+
+    # ---------- POST ----------
+    def do_POST(self):
+        rota = urllib.parse.urlsplit(self.path).path
+        try:
+            if rota == "/api/estudo/exportar-excel":
+                if not self._exigir_admin():
+                    return
+                body = self._ler_json()
+                regs = body.get("registros", [])
+                if not isinstance(regs, list) or not regs:
+                    self._enviar_json({"ok": False, "erro": "Nenhum registro para exportar."}, HTTPStatus.BAD_REQUEST)
+                    return
+                mes = str(body.get("mes", "")).strip()
+                tec = str(body.get("tecnico", "")).strip()
+                cli = str(body.get("clinica", "")).strip()
+                xlsx_bytes, nome_arq = gerar_relatorio_xlsx(regs, mes=mes, tecnico=tec, clinica=cli)
+                nome_ascii = unicodedata.normalize("NFKD", nome_arq).encode("ascii", "ignore").decode("ascii") or "Estudo.xlsx"
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+                self.send_header("Content-Disposition", f'attachment; filename="Estudo_{nome_ascii}"')
+                self.send_header("Content-Length", str(len(xlsx_bytes)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(xlsx_bytes)
+                return
+
+            if rota == "/api/estudo/importar":
+                if not self._exigir_admin():
+                    return
+                tamanho = int(self.headers.get("Content-Length", "0") or "0")
+                if tamanho <= 0 or tamanho > 30 * 1024 * 1024:
+                    self._enviar_json({"ok": False, "erro": "Arquivo vazio ou muito grande (máx. 30 MB)."}, HTTPStatus.BAD_REQUEST)
+                    return
+                bruto = self.rfile.read(tamanho)
+                nome_arq = urllib.parse.unquote(self.headers.get("X-File-Name", "arquivo.xlsx"))
+                try:
+                    regs = extrair_registros_de_arquivo_estudo(nome_arq, bruto)
+                except (zipfile.BadZipFile, ET.ParseError, KeyError):
+                    self._enviar_json(
+                        {"ok": False, "erro": "Arquivo inválido ou corrompido. Envie um .xlsx ou .zip válido."},
+                        HTTPStatus.BAD_REQUEST,
+                    )
+                    return
+                if not regs:
+                    self._enviar_json(
+                        {"ok": False, "erro": "Nenhum registro válido encontrado no arquivo enviado."},
+                        HTTPStatus.BAD_REQUEST,
+                    )
+                    return
+                self._enviar_json({"ok": True, "arquivo": nome_arq, "total": len(regs), "registros": regs})
+                return
+
+            if rota == "/api/admin/limpar-mes":
+                if not self._exigir_admin():
+                    return
+                body = self._ler_json()
+                mes_br = str(body.get("mes", "")).strip()
+                if not mes_br:
+                    mes_br = datetime.datetime.now().strftime("%m/%Y")
+                m_mes = re.match(r"^(\d{2})/(\d{4})$", mes_br)
+                if not m_mes:
+                    self._enviar_json({"ok": False, "erro": "Mês inválido (use MM/AAAA)."}, HTTPStatus.BAD_REQUEST)
+                    return
+                mes_iso = f"{m_mes.group(2)}-{m_mes.group(1)}"
+
+                with DB_LOCK:
+                    bkp_db = criar_backup(manual=True)
+                    conn = abrir_conexao()
+                    try:
+                        cur = conn.execute("DELETE FROM registros WHERE substr(data_hora, 1, 7) = ?", (mes_iso,))
+                        removidos = cur.rowcount
+                        conn.commit()
+                        conn.execute("VACUUM")
+                        prox = obter_proximo_numero(conn, mes_iso)
+                    finally:
+                        conn.close()
+
+                self._enviar_json({
+                    "ok": True,
+                    "mes": mes_br,
+                    "removidos": removidos,
+                    "backup_db": bkp_db.name,
+                    "proximo_numero": prox,
+                })
+                return
+
+            if rota == "/api/admin/encerrar-ano":
+                if not self._exigir_admin():
+                    return
+                body = self._ler_json()
+                ano = str(body.get("ano", "")).strip()
+                if not re.match(r"^\d{4}$", ano):
+                    self._enviar_json({"ok": False, "erro": "Informe um ano válido (ex: 2026)."}, HTTPStatus.BAD_REQUEST)
+                    return
+
+                with DB_LOCK:
+                    conn = abrir_conexao()
+                    try:
+                        rows = conn.execute(
+                            """
+                            SELECT id, numero, data_hora, nome, faa, medico, clinica, exames, incidencias, tecnico
+                            FROM registros
+                            WHERE excluido = 0 AND substr(data_hora, 1, 4) = ?
+                            ORDER BY substr(data_hora, 1, 7) ASC, numero ASC, id ASC
+                            """,
+                            (ano,),
+                        ).fetchall()
+                        lista = [serializar_registro(r) for r in rows]
+                    finally:
+                        conn.close()
+
+                    if not lista:
+                        self._enviar_json({"ok": False, "erro": f"Nenhum registro ativo encontrado no ano {ano}."}, HTTPStatus.NOT_FOUND)
+                        return
+
+                    # 1. Backup completo .db antes de qualquer exclusão
+                    bkp_db = criar_backup(manual=True)
+
+                    # 2. Salva ZIP anual formatado em data/arquivos/
+                    ARQUIVOS_DIR.mkdir(parents=True, exist_ok=True)
+                    zip_bytes, nome_zip = gerar_pacote_anual_zip(lista, ano)
+                    ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+                    caminho_zip = ARQUIVOS_DIR / f"Relatorios_Anual_{ano}_{ts}.zip"
+                    caminho_zip.write_bytes(zip_bytes)
+
+                    # 3. Remove registros daquele ano do banco ativo e compacta SQLite
+                    conn = abrir_conexao()
+                    try:
+                        cur = conn.execute("DELETE FROM registros WHERE substr(data_hora, 1, 4) = ?", (ano,))
+                        removidos = cur.rowcount
+                        conn.commit()
+                        conn.execute("VACUUM")
+                    finally:
+                        conn.close()
+
+                self._enviar_json({
+                    "ok": True,
+                    "ano": ano,
+                    "removidos": removidos,
+                    "backup_db": bkp_db.name,
+                    "arquivo_zip": caminho_zip.name,
+                })
+                return
+
+            body = self._ler_json()
+
+            if rota == "/api/registros":
+                nome = str(body.get("nome", "")).strip().upper()
+                faa = str(body.get("faa", "")).strip().upper()
+                medico = str(body.get("medico", "")).strip().upper()
+                clinica = str(body.get("clinica", "")).strip().upper()
+                exames = str(body.get("exames", "")).strip().upper()
+                tecnico = str(body.get("tecnico", "")).strip().upper()
+                try:
+                    incidencias = int(body.get("incidencias", 1))
+                except (ValueError, TypeError):
+                    incidencias = 0
+
+                if not (nome and faa and medico and clinica and exames and tecnico) or incidencias < 1:
+                    self._enviar_json(
+                        {"ok": False, "erro": "Preencha todos os campos obrigatórios corretamente."},
+                        HTTPStatus.BAD_REQUEST,
+                    )
+                    return
+
+                with DB_LOCK:
+                    conn = abrir_conexao()
+                    try:
+                        data_hora = agora_iso()
+                        mes_iso = data_hora[:7]
+                        numero = obter_proximo_numero(conn, mes_iso)
+                        cur = conn.execute(
+                            """
+                            INSERT INTO registros (numero, data_hora, nome, faa, medico, clinica, exames, incidencias, tecnico)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            """,
+                            (numero, data_hora, nome, faa, medico, clinica, exames, incidencias, tecnico),
+                        )
+                        conn.commit()
+                        novo = conn.execute(
+                            "SELECT id, numero, data_hora, nome, faa, medico, clinica, exames, incidencias, tecnico FROM registros WHERE id = ?",
+                            (cur.lastrowid,),
+                        ).fetchone()
+                        prox = obter_proximo_numero(conn, mes_iso)
+                    finally:
+                        conn.close()
+                    garantir_backup_diario()
+
+                self._enviar_json(
+                    {"ok": True, "registro": serializar_registro(novo), "proximo_numero": prox},
+                    HTTPStatus.CREATED,
+                )
+                return
+
+            if rota == "/api/admin/login":
+                senha = str(body.get("senha", ""))
+                with DB_LOCK:
+                    conn = abrir_conexao()
+                    try:
+                        row = conn.execute(
+                            "SELECT valor FROM meta WHERE chave = 'admin_senha_hash'"
+                        ).fetchone()
+                        padrao = conn.execute(
+                            "SELECT valor FROM meta WHERE chave = 'admin_senha_padrao'"
+                        ).fetchone()
+                    finally:
+                        conn.close()
+                if not row or not _verificar_senha(senha, row["valor"]):
+                    self._enviar_json({"ok": False, "erro": "Senha de administrador incorreta."}, HTTPStatus.UNAUTHORIZED)
+                    return
+                token = secrets.token_hex(24)
+                with DB_LOCK:
+                    if len(ADMIN_TOKENS) > 50:
+                        ADMIN_TOKENS.clear()
+                    ADMIN_TOKENS.add(token)
+                self._enviar_json({
+                    "ok": True,
+                    "token": token,
+                    "senha_padrao": (padrao["valor"] == "1") if padrao else False,
+                })
+                return
+
+            if rota == "/api/admin/logout":
+                token = (self.headers.get("X-Admin-Token") or "").strip()
+                ADMIN_TOKENS.discard(token)
+                self._enviar_json({"ok": True})
+                return
+
+            if rota == "/api/admin/senha":
+                if not self._exigir_admin():
+                    return
+                senha_atual = str(body.get("senha_atual", ""))
+                nova_senha = str(body.get("nova_senha", "")).strip()
+                if len(nova_senha) < 4:
+                    self._enviar_json(
+                        {"ok": False, "erro": "A nova senha deve ter pelo menos 4 caracteres."},
+                        HTTPStatus.BAD_REQUEST,
+                    )
+                    return
+                with DB_LOCK:
+                    conn = abrir_conexao()
+                    try:
+                        row = conn.execute(
+                            "SELECT valor FROM meta WHERE chave = 'admin_senha_hash'"
+                        ).fetchone()
+                        if not row or not _verificar_senha(senha_atual, row["valor"]):
+                            self._enviar_json({"ok": False, "erro": "Senha atual incorreta."}, HTTPStatus.UNAUTHORIZED)
+                            return
+                        conn.execute(
+                            "INSERT OR REPLACE INTO meta (chave, valor) VALUES ('admin_senha_hash', ?)",
+                            (_hash_senha(nova_senha),),
+                        )
+                        conn.execute(
+                            "INSERT OR REPLACE INTO meta (chave, valor) VALUES ('admin_senha_padrao', '0')"
+                        )
+                        conn.commit()
+                    finally:
+                        conn.close()
+                self._enviar_json({"ok": True})
+                return
+
+            if rota == "/api/cadastros":
+                if not self._exigir_admin():
+                    return
+                tipo = str(body.get("tipo", "")).strip().lower()
+                nome = str(body.get("nome", "")).strip().upper()
+                if tipo not in ("medico", "clinica", "exame", "tecnico") or not nome:
+                    self._enviar_json(
+                        {"ok": False, "erro": "Tipo ou nome inválido."},
+                        HTTPStatus.BAD_REQUEST,
+                    )
+                    return
+
+                with DB_LOCK:
+                    conn = abrir_conexao()
+                    try:
+                        existente = conn.execute(
+                            "SELECT id, ativo FROM cadastros WHERE tipo = ? AND LOWER(nome) = LOWER(?)",
+                            (tipo, nome),
+                        ).fetchone()
+                        if existente:
+                            conn.execute("UPDATE cadastros SET ativo = 1, nome = ? WHERE id = ?", (nome, existente["id"]))
+                            cid = existente["id"]
+                        else:
+                            cur = conn.execute(
+                                "INSERT INTO cadastros (tipo, nome, ativo) VALUES (?, ?, 1)",
+                                (tipo, nome),
+                            )
+                            cid = cur.lastrowid
+                        conn.commit()
+                    finally:
+                        conn.close()
+
+                self._enviar_json({"ok": True, "id": cid, "tipo": tipo, "nome": nome}, HTTPStatus.CREATED)
+                return
+
+            if rota == "/api/backup":
+                destino = criar_backup(manual=True)
+                self._enviar_json({
+                    "ok": True,
+                    "arquivo": destino.name,
+                    "backups": listar_info_backups(),
+                })
+                return
+
+            self._enviar_json({"ok": False, "erro": "Rota não encontrada."}, HTTPStatus.NOT_FOUND)
+        except json.JSONDecodeError:
+            self._enviar_json({"ok": False, "erro": "JSON inválido no corpo da requisição."}, HTTPStatus.BAD_REQUEST)
+        except Exception as e:
+            self._enviar_json({"ok": False, "erro": str(e)}, HTTPStatus.INTERNAL_SERVER_ERROR)
+
+    # ---------- PUT ----------
+    def do_PUT(self):
+        rota = urllib.parse.urlsplit(self.path).path
+        try:
+            body = self._ler_json()
+
+            m_reg = re.match(r"^/api/registros/(\d+)$", rota)
+            if m_reg:
+                reg_id = int(m_reg.group(1))
+                nome = str(body.get("nome", "")).strip().upper()
+                faa = str(body.get("faa", "")).strip().upper()
+                medico = str(body.get("medico", "")).strip().upper()
+                clinica = str(body.get("clinica", "")).strip().upper()
+                exames = str(body.get("exames", "")).strip().upper()
+                tecnico = str(body.get("tecnico", "")).strip().upper()
+                try:
+                    incidencias = int(body.get("incidencias", 1))
+                except (ValueError, TypeError):
+                    incidencias = 0
+
+                if not (nome and faa and medico and clinica and exames and tecnico) or incidencias < 1:
+                    self._enviar_json(
+                        {"ok": False, "erro": "Todos os campos obrigatórios e incidências válidas devem ser preenchidos."},
+                        HTTPStatus.BAD_REQUEST,
+                    )
+                    return
+
+                with DB_LOCK:
+                    conn = abrir_conexao()
+                    try:
+                        cur = conn.execute(
+                            """
+                            UPDATE registros
+                            SET nome = ?, faa = ?, medico = ?, clinica = ?, exames = ?,
+                                incidencias = ?, tecnico = ?, atualizado_em = ?
+                            WHERE id = ? AND excluido = 0
+                            """,
+                            (nome, faa, medico, clinica, exames, incidencias, tecnico, agora_iso(), reg_id),
+                        )
+                        if cur.rowcount == 0:
+                            self._enviar_json({"ok": False, "erro": "Registro não encontrado."}, HTTPStatus.NOT_FOUND)
+                            return
+                        conn.commit()
+                        atualizado = conn.execute(
+                            "SELECT id, numero, data_hora, nome, faa, medico, clinica, exames, incidencias, tecnico FROM registros WHERE id = ?",
+                            (reg_id,),
+                        ).fetchone()
+                    finally:
+                        conn.close()
+                    garantir_backup_diario()
+
+                self._enviar_json({"ok": True, "registro": serializar_registro(atualizado)})
+                return
+
+            m_cad = re.match(r"^/api/cadastros/(\d+)$", rota)
+            if m_cad:
+                if not self._exigir_admin():
+                    return
+                cad_id = int(m_cad.group(1))
+                with DB_LOCK:
+                    conn = abrir_conexao()
+                    try:
+                        atual = conn.execute(
+                            "SELECT id, tipo, nome, ativo FROM cadastros WHERE id = ?",
+                            (cad_id,),
+                        ).fetchone()
+                        if not atual:
+                            self._enviar_json({"ok": False, "erro": "Cadastro não encontrado."}, HTTPStatus.NOT_FOUND)
+                            return
+                        novo_nome = str(body.get("nome", atual["nome"])).strip().upper()
+                        novo_ativo = 1 if body.get("ativo", bool(atual["ativo"])) else 0
+                        if not novo_nome:
+                            self._enviar_json({"ok": False, "erro": "Nome não pode ficar vazio."}, HTTPStatus.BAD_REQUEST)
+                            return
+                        conn.execute(
+                            "UPDATE cadastros SET nome = ?, ativo = ? WHERE id = ?",
+                            (novo_nome, novo_ativo, cad_id),
+                        )
+                        conn.commit()
+                    finally:
+                        conn.close()
+                self._enviar_json({"ok": True, "id": cad_id, "nome": novo_nome, "ativo": bool(novo_ativo)})
+                return
+
+            self._enviar_json({"ok": False, "erro": "Rota não encontrada."}, HTTPStatus.NOT_FOUND)
+        except sqlite3.IntegrityError:
+            self._enviar_json({"ok": False, "erro": "Já existe um item com esse nome."}, HTTPStatus.CONFLICT)
+        except Exception as e:
+            self._enviar_json({"ok": False, "erro": str(e)}, HTTPStatus.INTERNAL_SERVER_ERROR)
+
+    # ---------- DELETE ----------
+    def do_DELETE(self):
+        rota = urllib.parse.urlsplit(self.path).path
+        try:
+            m_reg = re.match(r"^/api/registros/(\d+)$", rota)
+            if m_reg:
+                reg_id = int(m_reg.group(1))
+                with DB_LOCK:
+                    conn = abrir_conexao()
+                    try:
+                        cur = conn.execute(
+                            "UPDATE registros SET excluido = 1, atualizado_em = ? WHERE id = ? AND excluido = 0",
+                            (agora_iso(), reg_id),
+                        )
+                        if cur.rowcount == 0:
+                            self._enviar_json({"ok": False, "erro": "Registro não encontrado."}, HTTPStatus.NOT_FOUND)
+                            return
+                        conn.commit()
+                        prox = obter_proximo_numero(conn)
+                    finally:
+                        conn.close()
+                    garantir_backup_diario()
+                self._enviar_json({"ok": True, "proximo_numero": prox})
+                return
+
+            m_cad = re.match(r"^/api/cadastros/(\d+)$", rota)
+            if m_cad:
+                if not self._exigir_admin():
+                    return
+                cad_id = int(m_cad.group(1))
+                with DB_LOCK:
+                    conn = abrir_conexao()
+                    try:
+                        cur = conn.execute("DELETE FROM cadastros WHERE id = ?", (cad_id,))
+                        if cur.rowcount == 0:
+                            self._enviar_json({"ok": False, "erro": "Cadastro não encontrado."}, HTTPStatus.NOT_FOUND)
+                            return
+                        conn.commit()
+                    finally:
+                        conn.close()
+                self._enviar_json({"ok": True, "id": cad_id})
+                return
+
+            self._enviar_json({"ok": False, "erro": "Rota não encontrada."}, HTTPStatus.NOT_FOUND)
+        except json.JSONDecodeError:
+            self._enviar_json({"ok": False, "erro": "JSON inválido no corpo da requisição."}, HTTPStatus.BAD_REQUEST)
+        except Exception as e:
+            self._enviar_json({"ok": False, "erro": str(e)}, HTTPStatus.INTERNAL_SERVER_ERROR)
+
+
+# ============================================================================
+# INICIALIZAÇÃO
+# ============================================================================
+
+def servidor_ja_ativo(host: str, port: int) -> bool:
+    try:
+        url = f"http://{host}:{port}/api/status"
+        with urllib.request.urlopen(url, timeout=1.0) as resp:
+            if resp.status == 200:
+                dados = json.loads(resp.read().decode("utf-8"))
+                return dados.get("app") == "clinica-radiologica-sqlite"
+    except Exception:
+        return False
+    return False
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Servidor local — Clínica Radiológica (SQLite)")
+    parser.add_argument("--host", default="127.0.0.1", help="Endereço de escuta (padrão: 127.0.0.1)")
+    parser.add_argument("--port", type=int, default=8080, help="Porta HTTP (padrão: 8080)")
+    parser.add_argument("--no-browser", action="store_true", help="Não abrir navegador automaticamente")
+    args = parser.parse_args()
+
+    url = f"http://{args.host}:{args.port}"
+
+    if servidor_ja_ativo(args.host, args.port):
+        print(f"Sistema já está em execução em {url}. Abrindo navegador...")
+        if not args.no_browser:
+            webbrowser.open(url)
+        return
+
+    info = inicializar_banco()
+    print("=" * 60)
+    print(f"  UPA 24 H - Eugênio de Melo — Prefeitura de São José dos Campos/SP ({APP_VERSION})")
+    print("=" * 60)
+    print(f"  Banco de dados : {DB_PATH}")
+    if info["importados"] > 0:
+        print(f"  Excel importado: {info['importados']} registros trazidos de '{EXCEL_ORIGEM.name}'")
+    if info["backup"]:
+        print(f"  Backup diário  : {info['backup']}")
+    print(f"  Endereço       : {url}")
+    print("  Para encerrar  : feche esta janela ou pressione Ctrl+C")
+    print("=" * 60)
+
+    server = ThreadingHTTPServer((args.host, args.port), RadiologiaHandler)
+
+    if not args.no_browser:
+        threading.Timer(0.6, lambda: webbrowser.open(url)).start()
+
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\nEncerrando servidor com segurança...")
+    finally:
+        server.server_close()
+
+
+if __name__ == "__main__":
+    main()

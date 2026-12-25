@@ -1,0 +1,16 @@
+# Runtime portátil Python (baixado separadamente do python.org)
+python/
+__pycache__/
+*.pyc
+
+# Dados locais de pacientes, backups e arquivos exportados (privacidade / LGPD)
+data/*.db
+data/*.db-wal
+data/*.db-shm
+data/backups/
+data/arquivos/
+*.xlsx
+*.zip
+
+# Atalhos com caminho absoluto específico da máquina
+*.lnk

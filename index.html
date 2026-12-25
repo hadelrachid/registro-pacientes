@@ -1,0 +1,420 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>UPA 24 H - Eugênio de Melo — Prefeitura de São José dos Campos/SP</title>
+  <link rel="icon" type="image/png" href="img/logo.png">
+  <link rel="stylesheet" href="css/style.css">
+  <script src="js/chart.umd.min.js"></script>
+</head>
+<body class="tema-dark">
+  <div class="container">
+    <div class="header">
+      <div class="logo"><img src="img/logo.png" alt="Brasão de São José dos Campos"></div>
+      <div class="header-text">
+        <h1>UPA 24 H - Eugênio de Melo</h1>
+        <p>Prefeitura de São José dos Campos/SP · Registro, consulta, dashboard e administração · <strong>v1.0.1</strong></p>
+      </div>
+    </div>
+
+    <div class="barra-topo">
+      <div class="abas" role="group" aria-label="Selecionar tela">
+        <button type="button" data-tela="registro" class="ativa">＋ Registrar</button>
+        <button type="button" data-tela="consulta">🔍 Consultar</button>
+        <button type="button" data-tela="dashboard">📊 Dashboard</button>
+        <button type="button" data-tela="cadastros">🔐 Admin</button>
+      </div>
+      <div class="temas" role="group" aria-label="Selecionar tema">
+        <button type="button" data-tema="claro">☀ Claro</button>
+        <button type="button" data-tema="noturno">🌙 Noturno</button>
+        <button type="button" data-tema="dark">◐ Dark</button>
+      </div>
+    </div>
+
+    <div class="body">
+      <div class="status-banco-box">
+        <div class="status-banco-info">
+          <span id="badgeBanco" class="badge-banco">⏳ Conectando ao SQLite...</span>
+          <span id="infoBackup" class="info-backup">Verificando backups...</span>
+        </div>
+        <div class="status-banco-acoes">
+          <button id="btnBackupAgora" class="btn-backup" type="button" title="Cria uma cópia de segurança na pasta data/backups">
+            💾 Backup agora
+          </button>
+          <button id="btnBaixarDb" class="btn-backup secundario" type="button" title="Baixa uma cópia do arquivo .db para guardar em pendrive ou nuvem">
+            ⬇️ Baixar .db
+          </button>
+        </div>
+        <div id="aviso" class="aviso">
+          ⚠ Não foi possível conectar ao servidor local SQLite. Abra o sistema executando o arquivo <strong>iniciar.bat</strong>.
+        </div>
+      </div>
+
+      <!-- ===== TELA: REGISTRO ===== -->
+      <div id="telaRegistro" class="tela ativa">
+        <div class="topo-info">
+          <div class="info-box">
+            <span>Nº do Registro (<span id="mesAtualLabel">mensal</span>)</span>
+            <strong id="numero">—</strong>
+          </div>
+          <div class="info-box">
+            <span>Data / Hora</span>
+            <strong id="dataHora">—</strong>
+          </div>
+        </div>
+
+        <form id="formulario">
+          <div class="grid">
+            <div class="field full">
+              <label for="nome">Nome do Paciente <span class="req">*</span></label>
+              <input id="nome" name="nome" type="text" required placeholder="Nome completo">
+            </div>
+            <div class="field">
+              <label for="faa">FAA <span class="req">*</span></label>
+              <input id="faa" name="faa" type="text" required placeholder="Ficha de Atendimento">
+            </div>
+            <div class="field">
+              <label for="incidencias">Nº de Incidência <span class="req">*</span></label>
+              <input id="incidencias" name="incidencias" type="number" min="1" step="1" value="1" required>
+            </div>
+            <div class="field">
+              <label for="medico">Médico Solicitante <span class="req">*</span></label>
+              <select id="medico" name="medico" required><option value="">— Selecione —</option></select>
+            </div>
+            <div class="field">
+              <label for="clinica">Clínica <span class="req">*</span></label>
+              <select id="clinica" name="clinica" required><option value="">— Selecione —</option></select>
+            </div>
+            <div class="field full">
+              <label for="tecnico">Nome do Técnico <span class="req">*</span> <small class="dica-campo">(selecione na lista ou digite livremente)</small></label>
+              <div class="combobox-wrap" id="comboTecnicoWrap">
+                <input id="tecnico" name="tecnico" type="text" required autocomplete="off" placeholder="Selecione um técnico ou digite o nome...">
+                <button type="button" id="btnComboTecnico" class="combobox-btn" aria-label="Abrir lista de técnicos" title="Mostrar técnicos cadastrados">▾</button>
+                <ul class="combobox-menu" id="menuTecnicos" role="listbox"></ul>
+              </div>
+              <datalist id="datalist-tecnicos"></datalist>
+            </div>
+            <div class="field full">
+              <label>Exames <span class="req">*</span> <small class="dica-campo">(clique para abrir e selecionar um ou mais exames)</small></label>
+              <div class="multi-exames" id="examesMultiBox">
+                <div class="multi-exames-gatilho" id="btnToggleExames" role="button" tabindex="0" aria-expanded="false">
+                  <div class="exames-selecionados" id="examesSelecionados">
+                    <span class="exames-placeholder">— Selecione um ou mais exames —</span>
+                  </div>
+                  <div class="multi-exames-controles">
+                    <span id="contadorExames" class="contador-exames" style="display:none;">0</span>
+                    <button type="button" id="btnLimparExames" class="btn-limpar-exames" title="Limpar exames selecionados" style="display:none;">Limpar</button>
+                    <span class="multi-exames-seta" id="setaExames">▾</span>
+                  </div>
+                </div>
+                <div class="multi-exames-painel" id="painelExames">
+                  <input type="text" id="filtroExamesForm" class="filtro-exames-input" placeholder="🔍 Filtrar exames (ex: tórax, abdome...)">
+                  <div class="exames-opcoes" id="examesOpcoes"></div>
+                  <div class="multi-exames-rodape">
+                    <span id="resumoPainelExames">0 selecionado(s)</span>
+                    <button type="button" id="btnFecharExames" class="btn-concluir-exames">✓ Concluir</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <button id="btnEnviar" class="enviar" type="submit">Registrar Paciente</button>
+        </form>
+      </div>
+
+      <!-- ===== TELA: CONSULTA ===== -->
+      <div id="telaConsulta" class="tela">
+        <div class="filtros">
+          <input id="busca" type="text" placeholder="Buscar por nome, FAA, médico, técnico, exame...">
+          <select id="filtroMes"><option value="">Todos os meses</option></select>
+          <select id="filtroTecnico"><option value="">Todos os técnicos</option></select>
+          <select id="filtroClinica"><option value="">Todas as clínicas</option></select>
+        </div>
+
+        <div class="resumo">
+          <span>Total: <strong id="total">0</strong></span>
+          <span>Exibindo: <strong id="exibindo">0</strong></span>
+        </div>
+
+        <div class="tabela-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Nº</th><th>Data / Hora</th><th>Paciente</th><th>FAA</th>
+                <th>Médico</th><th>Clínica</th><th>Exames</th><th>Incid.</th>
+                <th>Técnico</th><th>Ações</th>
+              </tr>
+            </thead>
+            <tbody id="corpo">
+              <tr><td colspan="10" class="vazio">Carregando registros...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- ===== TELA: DASHBOARD ===== -->
+      <div id="telaDashboard" class="tela">
+        <div class="filtros-dash">
+          <select id="dashMes"><option value="">Todos os meses</option></select>
+          <select id="dashTecnico"><option value="">Todos os técnicos</option></select>
+          <select id="dashClinica"><option value="">Todas as clínicas</option></select>
+          <button id="btnAtualizarDash" type="button">🔄 Atualizar</button>
+          <button id="btnExportarExcel" type="button">📥 Exportar Excel</button>
+          <button id="btnExportarAnoZip" type="button" title="Gera um arquivo .zip com 1 planilha formatada por mês do ano + resumo anual">📦 Ano (ZIP)</button>
+          <button id="btnImprimir" type="button">🖨️ Imprimir / PDF</button>
+        </div>
+
+        <div class="cards dash-cards">
+          <div class="card"><span>Total Atendimentos</span><strong id="cardTotal">0</strong></div>
+          <div class="card card-adulto"><span>Adultos Atendidos</span><strong id="cardAdulto">0</strong><small id="cardAdultoPct">0%</small></div>
+          <div class="card card-pediatria"><span>Pediatria Atendida</span><strong id="cardPediatria">0</strong><small id="cardPediatriaPct">0%</small></div>
+          <div class="card"><span>Total de Exames</span><strong id="cardExames">0</strong></div>
+          <div class="card"><span>Total Incidências</span><strong id="cardIncid">0</strong><small id="cardMedia">Média: 0</small></div>
+          <div class="card"><span>Técnicos Ativos</span><strong id="cardTecnicos">0</strong></div>
+        </div>
+
+        <div class="graficos">
+          <div class="grafico-box"><canvas id="gDiaSemana"></canvas></div>
+          <div class="grafico-box"><canvas id="gTecnicos"></canvas></div>
+          <div class="grafico-box"><canvas id="gClinicas"></canvas></div>
+          <div class="grafico-box"><canvas id="gExames"></canvas></div>
+          <div class="grafico-box grafico-full"><canvas id="gEvolucao"></canvas></div>
+        </div>
+
+        <h3 class="estudo-titulo">📅 Atendimentos por Dia da Semana (Domingo a Sábado)</h3>
+        <div class="tabela-wrap" style="margin-bottom:20px;">
+          <table class="tabela-gerencial">
+            <thead>
+              <tr>
+                <th>Dia da Semana</th><th>Atendimentos</th><th>Adulto</th><th>Pediatria</th>
+                <th>Outras</th><th>Exames</th><th>Incidências</th><th>%</th>
+              </tr>
+            </thead>
+            <tbody id="dashDiaSemanaBody">
+              <tr><td colspan="8" class="vazio">Carregando...</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3 class="estudo-titulo">🗓️ Rendimento Diário por Técnico (Fechamento do Mês)</h3>
+        <div class="tabela-wrap">
+          <table class="tabela-gerencial">
+            <thead id="dashDiarioHead"></thead>
+            <tbody id="dashDiarioBody">
+              <tr><td class="vazio">Carregando...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- ===== TELA: ADMIN / CADASTROS ===== -->
+      <div id="telaCadastros" class="tela">
+        <!-- Login Admin -->
+        <div id="adminLoginBox" class="admin-login-box">
+          <h3>🔐 Área do Administrador</h3>
+          <p>Faça login para adicionar, editar ou desativar Médicos, Clínicas, Exames e Técnicos.</p>
+          <form id="formAdminLogin" class="admin-login-form">
+            <input id="adminSenhaInput" type="password" placeholder="Digite a senha de administrador" required autocomplete="current-password">
+            <button type="submit" class="btn-admin-entrar">Entrar</button>
+          </form>
+          <p id="dicaSenhaPadrao" class="dica-senha-padrao" style="display:none;">
+            💡 Senha inicial padrão: <strong>1234</strong> (altere após entrar).
+          </p>
+        </div>
+
+        <!-- Painel Admin Autenticado -->
+        <div id="adminPainelBox" style="display:none;">
+          <div class="admin-barra">
+            <div>
+              <strong>🔓 Modo Administrador ativo</strong>
+              <span class="admin-sub">Adicione, renomeie (✏️) ou desative itens das listas.</span>
+            </div>
+            <div class="admin-barra-acoes">
+              <button type="button" id="btnToggleTrocarSenha" class="btn-backup secundario">🔑 Alterar senha</button>
+              <button type="button" id="btnAdminSair" class="btn-backup secundario">🔒 Sair</button>
+            </div>
+          </div>
+
+          <form id="formTrocarSenha" class="admin-senha-form" style="display:none;">
+            <input id="senhaAtual" type="password" placeholder="Senha atual" required>
+            <input id="senhaNova" type="password" placeholder="Nova senha (mín. 4 caracteres)" minlength="4" required>
+            <button type="submit">Salvar nova senha</button>
+          </form>
+
+          <div class="admin-subabas" role="group" aria-label="Sub-abas do administrador">
+            <button type="button" data-subaba="cadastros" class="ativa">📋 Cadastros</button>
+            <button type="button" data-subaba="estudo">📈 Área de Estudo &amp; Contabilidade</button>
+            <button type="button" data-subaba="encerrar">🗄️ Arquivo &amp; Limpeza</button>
+          </div>
+
+          <!-- SUB-ABA: CADASTROS -->
+          <div id="subabaCadastros" class="subaba ativa">
+            <div class="cadastros-grid">
+              <div class="cadastro-card" data-tipo="medico">
+                <h3>Médicos Solicitantes</h3>
+                <form class="cadastro-form" data-tipo="medico">
+                  <input type="text" placeholder="Adicionar médico..." required>
+                  <button type="submit" title="Adicionar">＋</button>
+                </form>
+                <ul class="cadastro-lista" id="lista-medico"></ul>
+              </div>
+
+              <div class="cadastro-card" data-tipo="clinica">
+                <h3>Clínicas</h3>
+                <form class="cadastro-form" data-tipo="clinica">
+                  <input type="text" placeholder="Adicionar clínica..." required>
+                  <button type="submit" title="Adicionar">＋</button>
+                </form>
+                <ul class="cadastro-lista" id="lista-clinica"></ul>
+              </div>
+
+              <div class="cadastro-card" data-tipo="exame">
+                <h3>Exames (Múltipla Seleção)</h3>
+                <form class="cadastro-form" data-tipo="exame">
+                  <input type="text" placeholder="Ex: TÓRAX AP, ABDOME AGUDO..." required>
+                  <button type="submit" title="Adicionar">＋</button>
+                </form>
+                <ul class="cadastro-lista" id="lista-exame"></ul>
+              </div>
+
+              <div class="cadastro-card" data-tipo="tecnico">
+                <h3>Técnicos Responsáveis</h3>
+                <form class="cadastro-form" data-tipo="tecnico">
+                  <input type="text" placeholder="Adicionar técnico..." required>
+                  <button type="submit" title="Adicionar">＋</button>
+                </form>
+                <ul class="cadastro-lista" id="lista-tecnico"></ul>
+              </div>
+            </div>
+          </div>
+
+          <!-- SUB-ABA: ÁREA DE ESTUDO & CONTABILIDADE -->
+          <div id="subabaEstudo" class="subaba">
+            <div class="estudo-fonte-box">
+              <div class="estudo-fonte-info">
+                <strong>📂 Fonte de dados do estudo:</strong>
+                <span id="estudoFonteLabel" class="estudo-fonte-badge">Banco Atual (SQLite)</span>
+              </div>
+              <div class="estudo-fonte-acoes">
+                <label class="btn-backup" for="inputEstudoArquivo" style="cursor:pointer;">
+                  📤 Carregar Excel / ZIP para estudo
+                </label>
+                <input id="inputEstudoArquivo" type="file" accept=".xlsx,.zip" style="display:none;">
+                <button type="button" id="btnEstudoVoltarBanco" class="btn-backup secundario" style="display:none;">
+                  ↩ Voltar para Banco Atual
+                </button>
+              </div>
+            </div>
+
+            <div class="filtros-dash">
+              <select id="estudoMes"><option value="">Todos os meses</option></select>
+              <select id="estudoTecnico"><option value="">Todos os técnicos</option></select>
+              <select id="estudoClinica"><option value="">Todas as clínicas</option></select>
+              <button type="button" id="btnEstudoExcel">📥 Exportar Excel (c/ Matriz)</button>
+              <button type="button" id="btnEstudoImprimir">🖨️ Imprimir Relatório Gerencial</button>
+            </div>
+
+            <div class="cards estudo-cards">
+              <div class="card"><span>Atendimentos</span><strong id="estCardAtend">0</strong></div>
+              <div class="card card-adulto"><span>Adultos</span><strong id="estCardAdulto">0</strong><small id="estCardAdultoPct">0%</small></div>
+              <div class="card card-pediatria"><span>Pediatria</span><strong id="estCardPediatria">0</strong><small id="estCardPediatriaPct">0%</small></div>
+              <div class="card"><span>Total de Exames</span><strong id="estCardExames">0</strong><small id="estCardMediaEx">0/atend.</small></div>
+              <div class="card"><span>Incidências</span><strong id="estCardIncid">0</strong><small id="estCardMediaInc">0/exame</small></div>
+              <div class="card"><span>Técnicos Ativos</span><strong id="estCardTec">0</strong></div>
+            </div>
+
+            <h3 class="estudo-titulo">📅 Atendimentos por Dia da Semana (Domingo a Sábado)</h3>
+            <div class="tabela-wrap" style="margin-bottom:20px;">
+              <table class="tabela-gerencial">
+                <thead>
+                  <tr>
+                    <th>Dia da Semana</th><th>Atendimentos</th><th>Adulto</th><th>Pediatria</th>
+                    <th>Outras</th><th>Exames</th><th>Incidências</th><th>%</th>
+                  </tr>
+                </thead>
+                <tbody id="estudoDiaSemanaBody">
+                  <tr><td colspan="8" class="vazio">Carregando...</td></tr>
+                </tbody>
+              </table>
+            </div>
+
+            <h3 class="estudo-titulo">🗓️ Rendimento Diário por Técnico (Fechamento do Mês)</h3>
+            <div class="tabela-wrap" style="margin-bottom:20px;">
+              <table class="tabela-gerencial">
+                <thead id="estudoDiarioHead"></thead>
+                <tbody id="estudoDiarioBody">
+                  <tr><td class="vazio">Carregando...</td></tr>
+                </tbody>
+              </table>
+            </div>
+
+            <h3 class="estudo-titulo">📊 Contador de Exames por Técnico (Técnico × Tipo de Exame)</h3>
+            <div class="tabela-wrap" style="margin-bottom:20px;">
+              <table id="tabelaMatrizEstudo" class="tabela-gerencial">
+                <thead id="matrizEstudoHead"></thead>
+                <tbody id="matrizEstudoBody">
+                  <tr><td class="vazio">Carregando dados...</td></tr>
+                </tbody>
+              </table>
+            </div>
+
+            <h3 class="estudo-titulo">🧑‍⚕️ Detalhamento Individual por Técnico</h3>
+            <div class="estudo-tecnicos-grid" id="estudoTecnicosGrid"></div>
+
+            <div class="graficos" style="margin-top:20px;">
+              <div class="grafico-box" style="height:340px;"><canvas id="gEstudoDiaSemana"></canvas></div>
+              <div class="grafico-box" style="height:340px;"><canvas id="gEstudoEmpilhado"></canvas></div>
+              <div class="grafico-box grafico-full" style="height:320px;"><canvas id="gEstudoExamesRanking"></canvas></div>
+            </div>
+          </div>
+
+          <!-- SUB-ABA: ENCERRAR / ARQUIVAR ANO -->
+          <div id="subabaEncerrar" class="subaba">
+            <div class="encerrar-box">
+              <h3>🗄️ Fechamento e Arquivamento Anual</h3>
+              <p>
+                Para manter o banco de dados leve ao fim do ano, você pode arquivar um ano inteiro:
+                o sistema cria automaticamente um <strong>backup completo (.db)</strong> em <code>data/backups/</code>
+                e um <strong>pacote anual (.zip)</strong> com 1 Excel formatado por mês em <code>data/arquivos/</code>,
+                e só então limpa os registros daquele ano do banco ativo.
+              </p>
+              <p class="encerrar-dica">
+                💡 Qualquer arquivo <code>.zip</code> ou <code>.xlsx</code> arquivado pode ser recarregado depois na aba <strong>📈 Área de Estudo</strong> sem afetar o banco atual.
+              </p>
+              <div class="encerrar-controles">
+                <select id="selectAnoEncerrar"><option value="">— Selecione o ano —</option></select>
+                <button type="button" id="btnBaixarZipAntes" class="btn-backup">📦 1. Baixar ZIP do Ano</button>
+                <button type="button" id="btnExecutarEncerramento" class="btn-excluir-grande">🗑️ 2. Arquivar e Zerar Ano no Banco</button>
+              </div>
+            </div>
+
+            <div class="emergencia-box">
+              <h3>🚨 Emergência — Zerar Registros do Mês Corrente</h3>
+              <p>
+                Apaga <strong>todos os registros do mês atual (<span id="labelMesCorrente">—</span>)</strong> e reinicia a numeração do mês para <strong>Nº 1</strong>.
+                Ideal para limpar dados de teste/demonstração antes de começar o uso oficial.
+              </p>
+              <p class="encerrar-dica">
+                🛡️ Por segurança, um backup completo <code>.db</code> é salvo automaticamente em <code>data/backups/</code> antes de apagar. Os cadastros (médicos, clínicas, exames e técnicos) <strong>não são apagados</strong>.
+              </p>
+              <div>
+                <button type="button" id="btnLimparMesAtual" class="btn-emergencia">
+                  🚨 Apagar todos os registros do mês atual
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div id="msg" class="msg"></div>
+    </div>
+  </div>
+
+  <script src="js/app.js"></script>
+  <script src="js/dashboard.js"></script>
+  <script src="js/estudo.js"></script>
+</body>
+</html>

@@ -1,0 +1,570 @@
+/* =========================================================
+   Clínica Radiológica — estudo.js
+   Área de Estudo & Contabilidade (Admin):
+   - Analisa Banco Atual ou Excel (.xlsx) / ZIP anual
+   - Dia da Semana (Dom–Sáb) + Adultos x Pediatria
+   - Rendimento Diário por Técnico (Fechamento do Mês)
+   - Matriz Técnico x Tipo de Exame + Cards individuais
+   - Gráficos + Exportar Excel + Imprimir Gerencial
+   - Fechamento / Arquivamento Anual seguro
+   Depende de app.js e dashboard.js (calcularMetricasGerenciais).
+   ========================================================= */
+
+let estudoFonteExterno = null;
+let estudoFonteNome = 'Banco Atual (SQLite)';
+let chartEstudoDiaSemana = null;
+let chartEstudoEmpilhado = null;
+let chartEstudoRanking = null;
+
+/* ===== SUB-ABAS DO ADMIN ===== */
+document.querySelectorAll('.admin-subabas button').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.admin-subabas button').forEach(b => b.classList.remove('ativa'));
+    btn.classList.add('ativa');
+    const alvo = btn.dataset.subaba;
+    document.getElementById('subabaCadastros')?.classList.toggle('ativa', alvo === 'cadastros');
+    document.getElementById('subabaEstudo')?.classList.toggle('ativa', alvo === 'estudo');
+    document.getElementById('subabaEncerrar')?.classList.toggle('ativa', alvo === 'encerrar');
+
+    if (alvo === 'estudo') {
+      atualizarAreaEstudo();
+    } else if (alvo === 'encerrar') {
+      preencherAnosEncerrar();
+    }
+  });
+});
+
+function obterBaseEstudo() {
+  return estudoFonteExterno !== null ? estudoFonteExterno : registros;
+}
+
+/* ===== CARREGAR EXCEL / ZIP PARA ESTUDO ===== */
+document.getElementById('inputEstudoArquivo')?.addEventListener('change', async (e) => {
+  const file = e.target.files?.[0];
+  e.target.value = '';
+  if (!file) return;
+
+  try {
+    const buffer = await file.arrayBuffer();
+    const res = await fetch('/api/estudo/importar', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/octet-stream',
+        'X-Admin-Token': adminToken || '',
+        'X-File-Name': encodeURIComponent(file.name)
+      },
+      body: buffer
+    });
+    const data = await res.json();
+    if (!res.ok || !data.ok) {
+      throw new Error(data.erro || 'Erro ao ler arquivo.');
+    }
+    estudoFonteExterno = data.registros;
+    estudoFonteNome = `${file.name} (${data.total} registros)`;
+    document.getElementById('estudoFonteLabel').textContent = estudoFonteNome;
+    document.getElementById('btnEstudoVoltarBanco').style.display = 'inline-block';
+    atualizarAreaEstudo(true);
+    mostrarMsg(`Arquivo "${file.name}" carregado na Área de Estudo (${data.total} registros). O banco atual não foi alterado.`, 'ok');
+  } catch (err) {
+    mostrarMsg('Erro ao carregar arquivo para estudo: ' + err.message, 'erro');
+  }
+});
+
+document.getElementById('btnEstudoVoltarBanco')?.addEventListener('click', () => {
+  estudoFonteExterno = null;
+  estudoFonteNome = 'Banco Atual (SQLite)';
+  document.getElementById('estudoFonteLabel').textContent = estudoFonteNome;
+  document.getElementById('btnEstudoVoltarBanco').style.display = 'none';
+  atualizarAreaEstudo(true);
+});
+
+/* ===== FILTROS DA ÁREA DE ESTUDO ===== */
+function preencherFiltrosEstudo(resetar = false) {
+  const selMes = document.getElementById('estudoMes');
+  const selTec = document.getElementById('estudoTecnico');
+  const selCli = document.getElementById('estudoClinica');
+  if (!selMes || !selTec || !selCli) return;
+
+  const base = obterBaseEstudo();
+  const meses = new Set(), tecnicos = new Set(), clinicas = new Set();
+  base.forEach(r => {
+    const m = String(r.data || '').match(/(\d{2})\/(\d{4})/);
+    if (m) meses.add(m[1] + '/' + m[2]);
+    if (r.tecnico) tecnicos.add(String(r.tecnico).trim());
+    if (r.clinica) clinicas.add(String(r.clinica).trim());
+  });
+
+  function fill(sel, vals) {
+    const atual = resetar ? '' : sel.value;
+    while (sel.options.length > 1) sel.remove(1);
+    [...vals].sort().forEach(v => {
+      const opt = document.createElement('option');
+      opt.value = v; opt.textContent = v;
+      sel.appendChild(opt);
+    });
+    if (atual && [...vals].includes(atual)) sel.value = atual;
+  }
+
+  fill(selMes, meses);
+  fill(selTec, tecnicos);
+  fill(selCli, clinicas);
+}
+
+function obterFiltradosEstudo() {
+  const mes = document.getElementById('estudoMes')?.value || '';
+  const tec = document.getElementById('estudoTecnico')?.value || '';
+  const cli = document.getElementById('estudoClinica')?.value || '';
+  const base = obterBaseEstudo();
+
+  const filtrados = base.filter(r => {
+    if (mes) {
+      const m = String(r.data || '').match(/(\d{2})\/(\d{4})/);
+      if (!m || (m[1] + '/' + m[2]) !== mes) return false;
+    }
+    if (tec && String(r.tecnico || '').trim() !== tec) return false;
+    if (cli && String(r.clinica || '').trim() !== cli) return false;
+    return true;
+  });
+
+  return { mes, tec, cli, filtrados };
+}
+
+/* ===== RENDER DA ÁREA DE ESTUDO ===== */
+function atualizarAreaEstudo(resetarFiltros = false) {
+  preencherFiltrosEstudo(resetarFiltros);
+  const { filtrados } = obterFiltradosEstudo();
+  const m = calcularMetricasGerenciais(filtrados);
+
+  // KPIs
+  const pctAd = m.totalAtend ? ((m.totalAdulto / m.totalAtend) * 100).toFixed(1) + '%' : '0%';
+  const pctPed = m.totalAtend ? ((m.totalPediatria / m.totalAtend) * 100).toFixed(1) + '%' : '0%';
+  const mediaEx = m.totalAtend ? (m.totalExames / m.totalAtend).toFixed(2) : '0';
+  const mediaInc = m.totalExames ? (m.totalIncid / m.totalExames).toFixed(2) : '0';
+
+  document.getElementById('estCardAtend').textContent = m.totalAtend;
+  document.getElementById('estCardAdulto').textContent = m.totalAdulto;
+  document.getElementById('estCardAdultoPct').textContent = pctAd;
+  document.getElementById('estCardPediatria').textContent = m.totalPediatria;
+  document.getElementById('estCardPediatriaPct').textContent = pctPed;
+  document.getElementById('estCardExames').textContent = m.totalExames;
+  document.getElementById('estCardMediaEx').textContent = mediaEx + '/atend.';
+  document.getElementById('estCardIncid').textContent = m.totalIncid;
+  document.getElementById('estCardMediaInc').textContent = mediaInc + '/exame';
+  document.getElementById('estCardTec').textContent = m.tecnicosOrd.length;
+
+  // 1. Dia da Semana (Dom a Sáb)
+  renderTabelaDiaSemana('estudoDiaSemanaBody', m);
+
+  // 2. Rendimento Diário por Técnico (Fechamento do Mês)
+  renderTabelaRendimentoDiario('estudoDiarioHead', 'estudoDiarioBody', m);
+
+  // 3. Matriz Técnico x Exame
+  const head = document.getElementById('matrizEstudoHead');
+  const body = document.getElementById('matrizEstudoBody');
+
+  if (m.tecnicosOrd.length === 0) {
+    head.innerHTML = '';
+    body.innerHTML = '<tr><td class="vazio">Nenhum dado encontrado para os filtros selecionados.</td></tr>';
+  } else {
+    head.innerHTML = `<tr>
+      <th>Técnico</th>
+      ${m.examesOrd.map(ex => `<th>${escapeHtml(ex)}</th>`).join('')}
+      <th>Total Exames</th>
+      <th>Incidências</th>
+      <th>% Exames</th>
+    </tr>`;
+
+    const linhas = m.tecnicosOrd.map(t => {
+      const tEx = m.porTecnico[t].exames || 0;
+      const pct = m.totalExames ? ((tEx / m.totalExames) * 100).toFixed(1) + '%' : '0.0%';
+      return `<tr>
+        <td>${escapeHtml(t)}</td>
+        ${m.examesOrd.map(ex => `<td>${(m.matrizTecEx[t] && m.matrizTecEx[t][ex]) || 0}</td>`).join('')}
+        <td><strong>${tEx}</strong></td>
+        <td>${m.porTecnico[t].incid || 0}</td>
+        <td>${pct}</td>
+      </tr>`;
+    }).join('');
+
+    const totalRow = `<tr class="linha-total">
+      <td>TOTAL GERAL</td>
+      ${m.examesOrd.map(ex => `<td>${m.porExame[ex] || 0}</td>`).join('')}
+      <td>${m.totalExames}</td>
+      <td>${m.totalIncid}</td>
+      <td>${m.totalExames ? '100.0%' : '0.0%'}</td>
+    </tr>`;
+
+    body.innerHTML = linhas + totalRow;
+  }
+
+  // 4. Cards individuais por técnico
+  const gridTec = document.getElementById('estudoTecnicosGrid');
+  if (m.tecnicosOrd.length === 0) {
+    gridTec.innerHTML = '<div class="vazio">Nenhum técnico no período selecionado.</div>';
+  } else {
+    gridTec.innerHTML = m.tecnicosOrd.map(t => {
+      const examesTec = Object.entries(m.matrizTecEx[t] || {}).sort((a, b) => b[1] - a[1]);
+      const pills = examesTec.map(([ex, qtd]) =>
+        `<span class="tec-exame-pill">${escapeHtml(ex)}: <b>${qtd}</b></span>`
+      ).join('');
+      const pt = m.porTecnico[t];
+      return `
+        <div class="tec-card">
+          <div class="tec-card-topo">
+            <strong>${escapeHtml(t)}</strong>
+            <span>${pt.atend} pac. · ${pt.exames} ex. · ${pt.incid} inc.</span>
+          </div>
+          <div class="tec-exame-lista">${pills}</div>
+        </div>
+      `;
+    }).join('');
+  }
+
+  desenharGraficosEstudo(m);
+}
+
+function desenharGraficosEstudo(m) {
+  const cores = ['#c9a227','#2f81f7','#3fb950','#f85149','#a371f7','#db6d28','#56d4dd','#d2a8ff','#f0883e','#79c0ff'];
+  const css = getComputedStyle(document.body);
+  const textColor = css.getPropertyValue('--text').trim() || '#e6edf3';
+  const dimColor = css.getPropertyValue('--text-dim').trim() || '#8b949e';
+
+  // 1. Dia da Semana (Adulto x Pediatria)
+  chartEstudoDiaSemana = desenharGraficoDiaSemana('gEstudoDiaSemana', chartEstudoDiaSemana, m);
+
+  // 2. Barras empilhadas: Exames por Técnico quebrado por Tipo de Exame
+  const ctx1 = document.getElementById('gEstudoEmpilhado');
+  if (chartEstudoEmpilhado) chartEstudoEmpilhado.destroy();
+  if (ctx1) {
+    const datasets = m.examesOrd.map((ex, i) => ({
+      label: ex,
+      data: m.tecnicosOrd.map(t => (m.matrizTecEx[t] && m.matrizTecEx[t][ex]) || 0),
+      backgroundColor: cores[i % cores.length],
+      borderWidth: 1,
+      borderColor: '#161b22'
+    }));
+    chartEstudoEmpilhado = new Chart(ctx1, {
+      type: 'bar',
+      data: { labels: m.tecnicosOrd, datasets },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: {
+          legend: { position: 'bottom', labels: { color: textColor, boxWidth: 12 } },
+          title: { display: true, text: 'Exames por Técnico (detalhado por Tipo)', color: textColor, font: { size: 14 } }
+        },
+        scales: {
+          x: { stacked: true, ticks: { color: dimColor }, grid: { color: 'rgba(128,128,128,0.15)' } },
+          y: { stacked: true, beginAtZero: true, ticks: { color: dimColor, precision: 0 }, grid: { color: 'rgba(128,128,128,0.15)' } }
+        }
+      }
+    });
+  }
+
+  // 3. Ranking de Exames
+  const ctx2 = document.getElementById('gEstudoExamesRanking');
+  if (chartEstudoRanking) chartEstudoRanking.destroy();
+  if (ctx2) {
+    chartEstudoRanking = new Chart(ctx2, {
+      type: 'bar',
+      data: {
+        labels: m.examesOrd,
+        datasets: [{
+          label: 'Quantidade',
+          data: m.examesOrd.map(ex => m.porExame[ex] || 0),
+          backgroundColor: m.examesOrd.map((_, i) => cores[i % cores.length]),
+          borderWidth: 1
+        }]
+      },
+      options: {
+        indexAxis: 'y',
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: {
+          legend: { display: false },
+          title: { display: true, text: 'Ranking Geral de Exames Realizados', color: textColor, font: { size: 14 } }
+        },
+        scales: {
+          x: { beginAtZero: true, ticks: { color: dimColor, precision: 0 }, grid: { color: 'rgba(128,128,128,0.15)' } },
+          y: { ticks: { color: dimColor }, grid: { color: 'rgba(128,128,128,0.15)' } }
+        }
+      }
+    });
+  }
+}
+
+['estudoMes', 'estudoTecnico', 'estudoClinica'].forEach(id => {
+  document.getElementById(id)?.addEventListener('change', () => atualizarAreaEstudo(false));
+});
+
+/* ===== EXPORTAR EXCEL DO ESTUDO (COM TODAS AS MATRIZES) ===== */
+document.getElementById('btnEstudoExcel')?.addEventListener('click', async () => {
+  const { mes, tec, cli, filtrados } = obterFiltradosEstudo();
+  if (filtrados.length === 0) {
+    alert('Nenhum registro no estudo para exportar.');
+    return;
+  }
+  try {
+    const res = await fetch('/api/estudo/exportar-excel', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Admin-Token': adminToken || ''
+      },
+      body: JSON.stringify({ registros: filtrados, mes, tecnico: tec, clinica: cli })
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.erro || 'Erro ao exportar Excel.');
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = mes ? `Estudo_${mes.replace('/', '_')}.xlsx` : 'Estudo_Completo.xlsx';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  } catch (err) {
+    mostrarMsg('Erro ao exportar estudo: ' + err.message, 'erro');
+  }
+});
+
+/* ===== IMPRIMIR RELATÓRIO GERENCIAL DE ESTUDO ===== */
+document.getElementById('btnEstudoImprimir')?.addEventListener('click', () => {
+  const { mes, tec, cli, filtrados } = obterFiltradosEstudo();
+  if (filtrados.length === 0) {
+    alert('Nenhum registro para imprimir.');
+    return;
+  }
+  const m = calcularMetricasGerenciais(filtrados);
+  const periodo = escapeHtml(mes || 'Todos os meses');
+  const fonte = escapeHtml(estudoFonteNome);
+
+  const linhasDiaSem = m.porDiaSemana.map(d => {
+    const pct = m.totalAtend ? ((d.atend / m.totalAtend) * 100).toFixed(1) + '%' : '0.0%';
+    return `<tr><td style="text-align:left;font-weight:bold;">${d.nome}</td><td>${d.atend}</td><td>${d.adulto}</td><td>${d.pediatria}</td><td>${d.outras}</td><td>${d.exames}</td><td>${d.incid}</td><td>${pct}</td></tr>`;
+  }).join('') + `<tr style="background:#fff8e1;font-weight:bold;"><td style="text-align:left;">TOTAL DO PERÍODO</td><td>${m.totalAtend}</td><td>${m.totalAdulto}</td><td>${m.totalPediatria}</td><td>${m.totalOutras}</td><td>${m.totalExames}</td><td>${m.totalIncid}</td><td>100.0%</td></tr>`;
+
+  const colsTec = m.tecnicosOrd.map(t => `<th>${escapeHtml(t)}</th>`).join('');
+  const linhasDiario = m.datasOrd.map(d => `<tr>
+    <td style="text-align:left;font-weight:bold;">${d.labelData} (${d.diaSemanaCurto})</td>
+    <td>${d.adulto}</td><td>${d.pediatria}</td>
+    ${m.tecnicosOrd.map(t => `<td>${d.tec[t] ? d.tec[t].atend : 0}</td>`).join('')}
+    <td><strong>${d.atend}</strong></td><td>${d.exames}</td><td>${d.incid}</td>
+  </tr>`).join('') + `<tr style="background:#fff8e1;font-weight:bold;">
+    <td style="text-align:left;">FECHAMENTO DO MÊS (TOTAL)</td>
+    <td>${m.totalAdulto}</td><td>${m.totalPediatria}</td>
+    ${m.tecnicosOrd.map(t => `<td>${m.porTecnico[t].atend}</td>`).join('')}
+    <td>${m.totalAtend}</td><td>${m.totalExames}</td><td>${m.totalIncid}</td>
+  </tr>`;
+
+  const headCols = m.examesOrd.map(ex => `<th>${escapeHtml(ex)}</th>`).join('');
+  const linhasMatriz = m.tecnicosOrd.map(t => {
+    const tEx = m.porTecnico[t].exames || 0;
+    const pct = m.totalExames ? ((tEx / m.totalExames) * 100).toFixed(1) + '%' : '0.0%';
+    return `<tr>
+      <td style="text-align:left;font-weight:bold;">${escapeHtml(t)}</td>
+      ${m.examesOrd.map(ex => `<td>${(m.matrizTecEx[t] && m.matrizTecEx[t][ex]) || 0}</td>`).join('')}
+      <td><strong>${tEx}</strong></td>
+      <td>${m.porTecnico[t].incid || 0}</td>
+      <td>${pct}</td>
+    </tr>`;
+  }).join('') + `<tr style="background:#fff8e1;font-weight:bold;">
+    <td style="text-align:left;">TOTAL GERAL</td>
+    ${m.examesOrd.map(ex => `<td>${m.porExame[ex] || 0}</td>`).join('')}
+    <td>${m.totalExames}</td>
+    <td>${m.totalIncid}</td>
+    <td>100.0%</td>
+  </tr>`;
+
+  const html = `
+    <!DOCTYPE html>
+    <html lang="pt-BR">
+    <head>
+      <meta charset="UTF-8">
+      <title>Relatório Gerencial — ${periodo}</title>
+      <style>
+        * { box-sizing: border-box; }
+        body { font-family: Arial, sans-serif; margin: 18px; color: #1f2328; }
+        .print-header { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+        .print-header img { width: 48px; height: 48px; object-fit: contain; }
+        h1 { font-size: 18px; margin: 0 0 2px; color: #16233a; }
+        .org { font-size: 12px; font-weight: 600; color: #444; margin: 0 0 4px; }
+        h2 { font-size: 13px; margin: 18px 0 8px; border-bottom: 2px solid #c9a227; padding-bottom: 4px; color: #16233a; }
+        .sub { font-size: 11px; color: #555; margin-bottom: 14px; }
+        .cards { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; margin-bottom: 14px; }
+        .card { border: 1px solid #d0d5dd; border-radius: 6px; padding: 8px; text-align: center; }
+        .card span { display: block; font-size: 9px; color: #555; text-transform: uppercase; }
+        .card strong { display: block; font-size: 18px; color: #16233a; margin-top: 2px; }
+        table { width: 100%; border-collapse: collapse; font-size: 10px; margin-bottom: 14px; }
+        th { background: #16233a; color: #fff; padding: 5px; border: 1px solid #16233a; text-align: center; }
+        td { padding: 5px; border: 1px solid #d0d5dd; text-align: center; }
+        tr:nth-child(even) td { background: #f7f9fc; }
+        @page { size: A4 landscape; margin: 10mm; }
+        @media print { h2 { page-break-after: avoid; } tr { page-break-inside: avoid; } }
+      </style>
+    </head>
+    <body>
+      <div class="print-header">
+        <img src="${window.location.origin}/img/logo.png" alt="Logo">
+        <div>
+          <h1>UPA 24 H - Eugênio de Melo — Relatório Gerencial e Contabilidade</h1>
+          <div class="org">Prefeitura de São José dos Campos/SP</div>
+          <div class="sub" style="margin-bottom:0;">
+            Período: <strong>${periodo}</strong> · Fonte: <strong>${fonte}</strong>
+            ${tec ? ' · Técnico: <strong>' + escapeHtml(tec) + '</strong>' : ''}
+            ${cli ? ' · Clínica: <strong>' + escapeHtml(cli) + '</strong>' : ''}
+            · Emitido em ${escapeHtml(new Date().toLocaleString('pt-BR'))}
+          </div>
+        </div>
+      </div>
+
+      <div class="cards">
+        <div class="card"><span>Atendimentos</span><strong>${m.totalAtend}</strong></div>
+        <div class="card"><span>Adultos</span><strong>${m.totalAdulto}</strong></div>
+        <div class="card"><span>Pediatria</span><strong>${m.totalPediatria}</strong></div>
+        <div class="card"><span>Total Exames</span><strong>${m.totalExames}</strong></div>
+        <div class="card"><span>Incidências</span><strong>${m.totalIncid}</strong></div>
+        <div class="card"><span>Técnicos</span><strong>${m.tecnicosOrd.length}</strong></div>
+      </div>
+
+      <h2>Atendimentos por Dia da Semana (Domingo a Sábado)</h2>
+      <table>
+        <thead><tr><th style="text-align:left;">Dia da Semana</th><th>Atend.</th><th>Adulto</th><th>Pediatria</th><th>Outras</th><th>Exames</th><th>Incid.</th><th>%</th></tr></thead>
+        <tbody>${linhasDiaSem}</tbody>
+      </table>
+
+      <h2>Rendimento Diário por Técnico (Fechamento do Mês)</h2>
+      <table>
+        <thead><tr><th style="text-align:left;">Data / Dia</th><th>Adulto</th><th>Pediatria</th>${colsTec}<th>Total Pac.</th><th>Exames</th><th>Incid.</th></tr></thead>
+        <tbody>${linhasDiario}</tbody>
+      </table>
+
+      <h2>Matriz: Exames por Técnico (Técnico × Tipo de Exame)</h2>
+      <table>
+        <thead><tr><th style="text-align:left;">Técnico</th>${headCols}<th>Total Exames</th><th>Incid.</th><th>%</th></tr></thead>
+        <tbody>${linhasMatriz}</tbody>
+      </table>
+    </body>
+    </html>
+  `;
+
+  const janela = window.open('', '_blank');
+  if (!janela) {
+    alert('O navegador bloqueou a janela de impressão. Permita pop-ups para este endereço e tente novamente.');
+    return;
+  }
+  janela.document.write(html);
+  janela.document.close();
+  janela.onload = () => janela.print();
+});
+
+/* ===== ENCERRAMENTO / ARQUIVAMENTO ANUAL ===== */
+function preencherAnosEncerrar() {
+  const mesAtualTxt = document.getElementById('mesAtualLabel')?.textContent || '';
+  const lblMes = document.getElementById('labelMesCorrente');
+  if (lblMes && mesAtualTxt) lblMes.textContent = mesAtualTxt;
+
+  const sel = document.getElementById('selectAnoEncerrar');
+  if (!sel) return;
+  const anos = [...new Set(
+    registros
+      .map(r => {
+        const m = String(r.data || '').match(/(\d{2})\/(\d{4})/);
+        return m ? m[2] : null;
+      })
+      .filter(Boolean)
+  )].sort();
+
+  while (sel.options.length > 1) sel.remove(1);
+  anos.forEach(a => {
+    const opt = document.createElement('option');
+    opt.value = a;
+    opt.textContent = a;
+    sel.appendChild(opt);
+  });
+  if (anos.length > 0) sel.value = anos[0];
+}
+
+document.getElementById('btnBaixarZipAntes')?.addEventListener('click', () => {
+  const ano = document.getElementById('selectAnoEncerrar')?.value;
+  if (!ano) { alert('Selecione um ano.'); return; }
+  window.location.href = '/api/exportar/ano-zip?ano=' + encodeURIComponent(ano);
+});
+
+document.getElementById('btnExecutarEncerramento')?.addEventListener('click', async () => {
+  const ano = document.getElementById('selectAnoEncerrar')?.value;
+  if (!ano) { alert('Selecione um ano para arquivar.'); return; }
+
+  const confirm1 = confirm(
+    `Arquivar e zerar o ano ${ano} do banco ativo?\n\n` +
+    `O sistema vai salvar automaticamente:\n` +
+    `1) Backup completo .db em data/backups/\n` +
+    `2) Pacote .zip com todos os meses em Excel em data/arquivos/\n\n` +
+    `Só depois disso os registros de ${ano} serão removidos do banco ativo.`
+  );
+  if (!confirm1) return;
+
+  const confirm2 = prompt(`Para confirmar o arquivamento do ano ${ano}, digite ${ano}:`);
+  if (confirm2 !== ano) {
+    mostrarMsg('Arquivamento cancelado.', 'erro');
+    return;
+  }
+
+  try {
+    const res = await api('/api/admin/encerrar-ano', {
+      method: 'POST',
+      body: JSON.stringify({ ano })
+    });
+    await recarregarRegistros();
+    preencherAnosEncerrar();
+    atualizarAreaEstudo(true);
+    mostrarMsg(
+      `Ano ${res.ano} arquivado (${res.removidos} registros). Backup: ${res.backup_db} · ZIP salvo em data/arquivos/${res.arquivo_zip}`,
+      'ok'
+    );
+  } catch (err) {
+    mostrarMsg('Erro ao encerrar ano: ' + err.message, 'erro');
+  }
+});
+
+/* ===== EMERGÊNCIA: LIMPAR TODOS OS REGISTROS DO MÊS CORRENTE ===== */
+document.getElementById('btnLimparMesAtual')?.addEventListener('click', async () => {
+  const mesAtual = document.getElementById('mesAtualLabel')?.textContent?.trim() || '';
+  if (!mesAtual || !mesAtual.includes('/')) {
+    alert('Não foi possível identificar o mês corrente.');
+    return;
+  }
+
+  const ok1 = confirm(
+    `🚨 ATENÇÃO — AÇÃO DE EMERGÊNCIA!\n\n` +
+    `Isso vai APAGAR TODOS os registros do mês ${mesAtual} e reiniciar a contagem para Nº 1.\n` +
+    `(Os cadastros de médicos, clínicas, exames e técnicos serão mantidos e um backup .db será criado antes.)\n\n` +
+    `Deseja continuar?`
+  );
+  if (!ok1) return;
+
+  const confirmTexto = prompt(`Para confirmar que deseja zerar o mês ${mesAtual}, digite APAGAR:`);
+  if (!confirmTexto || confirmTexto.trim().toUpperCase() !== 'APAGAR') {
+    mostrarMsg('Limpeza do mês cancelada.', 'erro');
+    return;
+  }
+
+  try {
+    const res = await api('/api/admin/limpar-mes', {
+      method: 'POST',
+      body: JSON.stringify({ mes: mesAtual })
+    });
+    await recarregarRegistros();
+    preencherAnosEncerrar();
+    atualizarAreaEstudo(true);
+    mostrarMsg(
+      `Mês ${res.mes} zerado (${res.removidos} registro(s) removidos). Próximo registro: Nº ${res.proximo_numero}. Backup de segurança: ${res.backup_db}`,
+      'ok'
+    );
+  } catch (err) {
+    mostrarMsg('Erro ao limpar mês: ' + err.message, 'erro');
+  }
+});

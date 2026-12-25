@@ -1,0 +1,32 @@
+UPA 24 H - EUGÊNIO DE MELO — PREFEITURA DE SÃO JOSÉ DOS CAMPOS/SP
+Sistema Local Portátil de Registro de Radiologia (SQLite) — v1.0.1
+==================================================================
+
+COMO USAR
+---------
+1. Clique duas vezes em "iniciar.bat".
+2. O navegador abrirá automaticamente em http://127.0.0.1:8080.
+3. Mantenha a janela preta aberta enquanto estiver usando o sistema.
+   (Ao terminar o expediente, basta fechar a janela.)
+
+COMO LEVAR EM PENDRIVE / USAR EM PC SEM PYTHON INSTALADO
+--------------------------------------------------------
+1. Baixe o "Windows embeddable package (64-bit)" no site oficial python.org.
+2. Extraia o conteúdo dentro de uma subpasta chamada "python" aqui na raiz:
+   registro-pacientes\python\python.exe
+3. O "iniciar.bat" detecta automaticamente essa pasta embutida primeiro!
+
+ONDE FICAM OS DADOS E BACKUPS
+-----------------------------
+- Banco principal : data\radiologia.db (SQLite em modo WAL)
+- Backups diários : data\backups\radiologia_AAAA-MM-DD.db (automático, mantém 30 dias)
+- Backup manual   : use o botão "Backup agora" ou "Baixar .db" no topo da tela.
+- Excel           : o arquivo "data\REGISTRO DE PACIENTES.xlsx" é importado
+                    automaticamente na 1ª execução e preservado sem alterações.
+                    Para gerar planilhas novas, use "Exportar Excel" no Dashboard.
+
+ÁREA DO ADMINISTRADOR
+---------------------
+- Aba "Admin": permite adicionar, renomear e ativar/desativar Médicos,
+  Clínicas, Exames (com múltipla seleção) e Técnicos.
+- Senha inicial padrão: 1234 (recomenda-se alterar após o primeiro acesso).

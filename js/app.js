@@ -1,0 +1,896 @@
+/* =========================================================
+   Clínica Radiológica — app.js (SQLite Local via API)
+   Lógica principal: registro com multi-exames e técnico
+   editável, consulta, edição, exclusão lógica, painel
+   Admin protegido por senha, backups e temas.
+   ========================================================= */
+
+/* ===== ESTADO GLOBAL (compartilhado com dashboard.js) ===== */
+let conectado = false;
+let registros = [];
+let cadastrosAtivos = { medico: [], clinica: [], exame: [], tecnico: [] };
+let cadastrosTodos = { medico: [], clinica: [], exame: [], tecnico: [] };
+let examesSelecionadosForm = [];
+let editandoId = null;
+let adminToken = '';
+try { adminToken = sessionStorage.getItem('adminTokenRadiologia') || ''; } catch (e) {}
+let adminAutenticado = false;
+let adminSenhaPadrao = true;
+
+/* ===== ELEMENTOS ===== */
+const badgeBanco = document.getElementById('badgeBanco');
+const infoBackup = document.getElementById('infoBackup');
+const btnBackupAgora = document.getElementById('btnBackupAgora');
+const btnBaixarDb = document.getElementById('btnBaixarDb');
+const aviso = document.getElementById('aviso');
+const msg = document.getElementById('msg');
+const form = document.getElementById('formulario');
+const btnEnviar = document.getElementById('btnEnviar');
+const dataHora = document.getElementById('dataHora');
+const numero = document.getElementById('numero');
+const mesAtualLabel = document.getElementById('mesAtualLabel');
+const busca = document.getElementById('busca');
+const filtroMes = document.getElementById('filtroMes');
+const filtroTecnico = document.getElementById('filtroTecnico');
+const filtroClinica = document.getElementById('filtroClinica');
+const corpo = document.getElementById('corpo');
+const totalEl = document.getElementById('total');
+const exibindoEl = document.getElementById('exibindo');
+const telaRegistro = document.getElementById('telaRegistro');
+const telaConsulta = document.getElementById('telaConsulta');
+const telaDashboard = document.getElementById('telaDashboard');
+const telaCadastros = document.getElementById('telaCadastros');
+
+const examesMultiBox = document.getElementById('examesMultiBox');
+const btnToggleExames = document.getElementById('btnToggleExames');
+const btnFecharExames = document.getElementById('btnFecharExames');
+const contadorExames = document.getElementById('contadorExames');
+const resumoPainelExames = document.getElementById('resumoPainelExames');
+const examesSelecionadosEl = document.getElementById('examesSelecionados');
+const examesOpcoesEl = document.getElementById('examesOpcoes');
+const filtroExamesForm = document.getElementById('filtroExamesForm');
+const btnLimparExames = document.getElementById('btnLimparExames');
+const incidenciasInput = document.getElementById('incidencias');
+
+const comboTecnicoWrap = document.getElementById('comboTecnicoWrap');
+const tecnicoInput = document.getElementById('tecnico');
+const btnComboTecnico = document.getElementById('btnComboTecnico');
+const menuTecnicos = document.getElementById('menuTecnicos');
+
+const adminLoginBox = document.getElementById('adminLoginBox');
+const adminPainelBox = document.getElementById('adminPainelBox');
+const formAdminLogin = document.getElementById('formAdminLogin');
+const adminSenhaInput = document.getElementById('adminSenhaInput');
+const dicaSenhaPadrao = document.getElementById('dicaSenhaPadrao');
+const btnToggleTrocarSenha = document.getElementById('btnToggleTrocarSenha');
+const formTrocarSenha = document.getElementById('formTrocarSenha');
+const btnAdminSair = document.getElementById('btnAdminSair');
+
+/* ===== COMUNICAÇÃO COM A API ===== */
+async function api(url, opts = {}) {
+  const headers = { 'Content-Type': 'application/json', ...(opts.headers || {}) };
+  if (adminToken) headers['X-Admin-Token'] = adminToken;
+  const res = await fetch(url, { ...opts, headers });
+  let data = null;
+  try {
+    data = await res.json();
+  } catch (e) {
+    throw new Error('Resposta inválida do servidor (HTTP ' + res.status + ').');
+  }
+  if (res.status === 401 && adminAutenticado) {
+    definirAdminSessao('', false);
+  }
+  if (!res.ok || !data.ok) {
+    throw new Error((data && data.erro) || ('Erro HTTP ' + res.status));
+  }
+  return data;
+}
+
+function mostrarMsg(texto, tipo = 'ok') {
+  msg.className = 'msg ' + tipo;
+  msg.textContent = texto;
+}
+function limparMsg() {
+  msg.className = 'msg';
+  msg.textContent = '';
+}
+
+/* ===== STATUS DO BANCO E BACKUPS ===== */
+function atualizarInfoBackup(backups) {
+  if (!backups || !backups.ultimo) {
+    infoBackup.textContent = 'Nenhum backup registrado ainda';
+    return;
+  }
+  infoBackup.textContent =
+    `Último backup: ${backups.ultimo.data} (${backups.ultimo.tamanho_kb} KB · ${backups.total} salvos)`;
+}
+
+function setStatusConectado(statusData) {
+  conectado = true;
+  badgeBanco.classList.add('conectado');
+  badgeBanco.textContent = `🟢 SQLite conectado (${statusData.banco})`;
+  aviso.classList.remove('visivel');
+  btnEnviar.disabled = false;
+  btnBackupAgora.disabled = false;
+  btnBaixarDb.disabled = false;
+  numero.textContent = statusData.proximo_numero;
+  if (mesAtualLabel && statusData.mes_atual) mesAtualLabel.textContent = statusData.mes_atual;
+  atualizarInfoBackup(statusData.backups);
+}
+
+function setStatusDesconectado() {
+  conectado = false;
+  badgeBanco.classList.remove('conectado');
+  badgeBanco.textContent = '🔴 Servidor SQLite desconectado';
+  infoBackup.textContent = 'Execute iniciar.bat para iniciar o sistema';
+  aviso.classList.add('visivel');
+  btnEnviar.disabled = true;
+  btnBackupAgora.disabled = true;
+  btnBaixarDb.disabled = true;
+  corpo.innerHTML = '<tr><td colspan="10" class="vazio">Servidor local desconectado. Abra pelo arquivo iniciar.bat.</td></tr>';
+}
+
+/* ===== ADMIN SESSÃO ===== */
+function definirAdminSessao(token, autenticado) {
+  adminToken = token || '';
+  adminAutenticado = !!autenticado;
+  try {
+    if (adminToken) sessionStorage.setItem('adminTokenRadiologia', adminToken);
+    else sessionStorage.removeItem('adminTokenRadiologia');
+  } catch (e) {}
+  atualizarTelaAdmin();
+}
+
+function atualizarTelaAdmin() {
+  adminLoginBox.style.display = adminAutenticado ? 'none' : 'block';
+  adminPainelBox.style.display = adminAutenticado ? 'block' : 'none';
+  dicaSenhaPadrao.style.display = adminSenhaPadrao ? 'block' : 'none';
+  if (!adminAutenticado) {
+    formTrocarSenha.style.display = 'none';
+  }
+}
+
+/* ===== CARREGAMENTO INICIAL ===== */
+async function carregarTudo() {
+  try {
+    const [statusData, adminData, cadAtivosData, cadTodosData, regData] = await Promise.all([
+      api('/api/status'),
+      api('/api/admin/status'),
+      api('/api/cadastros'),
+      api('/api/cadastros?todos=1'),
+      api('/api/registros')
+    ]);
+
+    setStatusConectado(statusData);
+    adminSenhaPadrao = !!adminData.senha_padrao;
+    definirAdminSessao(adminData.autenticado ? adminToken : '', adminData.autenticado);
+
+    cadastrosAtivos = cadAtivosData.cadastros;
+    cadastrosTodos = cadTodosData.cadastros;
+    registros = regData.registros;
+    numero.textContent = regData.proximo_numero;
+    totalEl.textContent = registros.length;
+
+    preencherSelects();
+    renderMultiExames();
+    preencherFiltros();
+    render();
+    renderCadastros();
+
+    if (typeof preencherFiltrosDash === 'function') {
+      preencherFiltrosDash();
+      calcularDashboard();
+    }
+  } catch (err) {
+    setStatusDesconectado();
+  }
+}
+
+async function recarregarRegistros() {
+  const regData = await api('/api/registros');
+  registros = regData.registros;
+  numero.textContent = regData.proximo_numero;
+  if (mesAtualLabel && regData.mes_atual) mesAtualLabel.textContent = regData.mes_atual;
+  totalEl.textContent = registros.length;
+  preencherFiltros();
+  render();
+  if (typeof preencherFiltrosDash === 'function') {
+    preencherFiltrosDash();
+    calcularDashboard();
+  }
+  if (typeof atualizarAreaEstudo === 'function' && document.getElementById('subabaEstudo')?.classList.contains('ativa')) {
+    atualizarAreaEstudo(false);
+  }
+}
+
+async function recarregarCadastros() {
+  const [ativosData, todosData] = await Promise.all([
+    api('/api/cadastros'),
+    api('/api/cadastros?todos=1')
+  ]);
+  cadastrosAtivos = ativosData.cadastros;
+  cadastrosTodos = todosData.cadastros;
+  preencherSelects();
+  renderMultiExames();
+  renderCadastros();
+}
+
+/* ===== BACKUP MANUAL / DOWNLOAD ===== */
+btnBackupAgora.addEventListener('click', async () => {
+  if (!conectado) return;
+  btnBackupAgora.disabled = true;
+  const textoOriginal = btnBackupAgora.textContent;
+  btnBackupAgora.textContent = '⏳ Salvando...';
+  try {
+    const res = await api('/api/backup', { method: 'POST', body: '{}' });
+    atualizarInfoBackup(res.backups);
+    mostrarMsg('Backup salvo com sucesso: ' + res.arquivo, 'ok');
+  } catch (err) {
+    mostrarMsg('Erro ao gerar backup: ' + err.message, 'erro');
+  } finally {
+    btnBackupAgora.disabled = false;
+    btnBackupAgora.textContent = textoOriginal;
+  }
+});
+
+btnBaixarDb.addEventListener('click', () => {
+  if (!conectado) return;
+  window.location.href = '/api/backup/download';
+});
+
+/* ===== ABAS ===== */
+document.querySelectorAll('.abas button').forEach(b => {
+  b.addEventListener('click', () => {
+    document.querySelectorAll('.abas button').forEach(x => x.classList.remove('ativa'));
+    b.classList.add('ativa');
+    const tela = b.dataset.tela;
+    telaRegistro.classList.toggle('ativa', tela === 'registro');
+    telaConsulta.classList.toggle('ativa', tela === 'consulta');
+    telaDashboard.classList.toggle('ativa', tela === 'dashboard');
+    telaCadastros.classList.toggle('ativa', tela === 'cadastros');
+    limparMsg();
+
+    if (tela === 'consulta' && conectado) {
+      preencherFiltros();
+      render();
+    }
+    if (tela === 'dashboard' && conectado && typeof preencherFiltrosDash === 'function') {
+      preencherFiltrosDash();
+      calcularDashboard();
+    }
+    if (tela === 'cadastros' && conectado) {
+      atualizarTelaAdmin();
+      renderCadastros();
+    }
+  });
+});
+
+/* ===== TEMA ===== */
+function aplicarTema(tema) {
+  document.body.classList.remove('tema-claro', 'tema-noturno', 'tema-dark');
+  document.body.classList.add('tema-' + tema);
+  document.querySelectorAll('.temas button').forEach(b =>
+    b.classList.toggle('ativo', b.dataset.tema === tema));
+  try { localStorage.setItem('temaRadiologia', tema); } catch (e) {}
+  if (telaDashboard.classList.contains('ativa') && typeof calcularDashboard === 'function') {
+    calcularDashboard();
+  }
+  if (document.getElementById('subabaEstudo')?.classList.contains('ativa') && typeof atualizarAreaEstudo === 'function') {
+    atualizarAreaEstudo(false);
+  }
+}
+document.querySelectorAll('.temas button').forEach(b =>
+  b.addEventListener('click', () => aplicarTema(b.dataset.tema)));
+(function () {
+  let salvo = 'dark';
+  try { salvo = localStorage.getItem('temaRadiologia') || 'dark'; } catch (e) {}
+  aplicarTema(salvo);
+})();
+
+/* ===== UTILITÁRIOS ===== */
+function normalizar(s) {
+  return String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
+}
+function escapeHtml(v) {
+  return String(v ?? '').replace(/[&<>"']/g, function (c) {
+    return ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' })[c];
+  });
+}
+function separarExames(str) {
+  return String(str ?? '').split(/[,;]/).map(s => s.trim()).filter(Boolean);
+}
+function formatarDataHora(d) {
+  const pad = n => String(n).padStart(2, '0');
+  return pad(d.getDate()) + '/' + pad(d.getMonth() + 1) + '/' + d.getFullYear() +
+         ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
+}
+function atualizarDataHora() { dataHora.textContent = formatarDataHora(new Date()); }
+atualizarDataHora();
+setInterval(atualizarDataHora, 1000);
+
+/* ===== SELECTS E DATALIST DE TÉCNICOS ===== */
+function preencherSelect(id, lista) {
+  const sel = document.getElementById(id);
+  if (!sel) return;
+  const valorAtual = sel.value;
+  while (sel.options.length > 1) sel.remove(1);
+  lista.forEach(item => {
+    const texto = String(item.nome ?? item).trim();
+    if (!texto) return;
+    const opt = document.createElement('option');
+    opt.value = texto;
+    opt.textContent = texto;
+    sel.appendChild(opt);
+  });
+  if (valorAtual) sel.value = valorAtual;
+}
+
+function preencherDatalistTecnicos(lista) {
+  const dl = document.getElementById('datalist-tecnicos');
+  if (dl) {
+    dl.innerHTML = lista.map(item => {
+      const texto = String(item.nome ?? item).trim();
+      return texto ? `<option value="${escapeHtml(texto)}">` : '';
+    }).join('');
+  }
+  renderMenuTecnicos(false);
+}
+
+/* ===== COMBOBOX EDITÁVEL DE TÉCNICOS ===== */
+function renderMenuTecnicos(filtrar = true) {
+  if (!menuTecnicos) return;
+  const lista = (cadastrosAtivos.tecnico || []).map(x => String(x.nome ?? x).trim()).filter(Boolean);
+  const termo = filtrar ? normalizar(tecnicoInput.value) : '';
+  const filtrados = termo ? lista.filter(n => normalizar(n).includes(termo)) : lista;
+
+  if (filtrados.length === 0) {
+    menuTecnicos.innerHTML = `<li class="combobox-vazio">Nenhum técnico na lista — pode continuar digitando para usar "${escapeHtml(tecnicoInput.value.trim())}"</li>`;
+    return;
+  }
+  const atual = tecnicoInput.value.trim();
+  menuTecnicos.innerHTML = filtrados.map(nome =>
+    `<li role="option" data-tecnico="${escapeHtml(nome)}" class="${nome === atual ? 'ativo' : ''}">${escapeHtml(nome)}</li>`
+  ).join('');
+}
+
+function abrirMenuTecnicos(filtrar = false) {
+  renderMenuTecnicos(filtrar);
+  menuTecnicos.classList.add('aberto');
+}
+function fecharMenuTecnicos() {
+  menuTecnicos.classList.remove('aberto');
+}
+
+btnComboTecnico.addEventListener('click', (e) => {
+  e.stopPropagation();
+  if (menuTecnicos.classList.contains('aberto')) {
+    fecharMenuTecnicos();
+  } else {
+    abrirMenuTecnicos(false);
+    tecnicoInput.focus();
+  }
+});
+
+tecnicoInput.addEventListener('focus', () => abrirMenuTecnicos(false));
+tecnicoInput.addEventListener('input', () => abrirMenuTecnicos(true));
+tecnicoInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') fecharMenuTecnicos();
+});
+
+menuTecnicos.addEventListener('mousedown', (e) => {
+  const li = e.target.closest('li[data-tecnico]');
+  if (!li) return;
+  e.preventDefault();
+  tecnicoInput.value = li.dataset.tecnico;
+  fecharMenuTecnicos();
+});
+
+document.addEventListener('click', (e) => {
+  if (comboTecnicoWrap && !comboTecnicoWrap.contains(e.target)) {
+    fecharMenuTecnicos();
+  }
+});
+
+function preencherSelects() {
+  preencherSelect('medico',  cadastrosAtivos.medico  || []);
+  preencherSelect('clinica', cadastrosAtivos.clinica || []);
+  preencherDatalistTecnicos(cadastrosAtivos.tecnico || []);
+}
+
+/* ===== MULTI-SELEÇÃO DE EXAMES RETRÁTIL (FORMULÁRIO) ===== */
+function abrirPainelExames() {
+  examesMultiBox.classList.add('aberto');
+  btnToggleExames.setAttribute('aria-expanded', 'true');
+  setTimeout(() => filtroExamesForm.focus(), 50);
+}
+function fecharPainelExames() {
+  examesMultiBox.classList.remove('aberto');
+  btnToggleExames.setAttribute('aria-expanded', 'false');
+}
+
+btnToggleExames.addEventListener('click', (e) => {
+  if (e.target.closest('button')) return; // remover tag ou limpar não alterna
+  if (examesMultiBox.classList.contains('aberto')) fecharPainelExames();
+  else abrirPainelExames();
+});
+btnToggleExames.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' || e.key === ' ') {
+    e.preventDefault();
+    if (examesMultiBox.classList.contains('aberto')) fecharPainelExames();
+    else abrirPainelExames();
+  }
+});
+btnFecharExames.addEventListener('click', fecharPainelExames);
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && examesMultiBox.classList.contains('aberto')) {
+    fecharPainelExames();
+  }
+});
+document.addEventListener('click', (e) => {
+  if (examesMultiBox && !examesMultiBox.contains(e.target)) {
+    fecharPainelExames();
+  }
+});
+
+function renderMultiExames() {
+  const qtd = examesSelecionadosForm.length;
+  contadorExames.textContent = qtd;
+  contadorExames.style.display = qtd > 0 ? 'inline-block' : 'none';
+  btnLimparExames.style.display = qtd > 0 ? 'inline-block' : 'none';
+  resumoPainelExames.textContent = qtd === 1 ? '1 exame selecionado' : `${qtd} exames selecionados`;
+
+  // Tags selecionadas
+  if (qtd === 0) {
+    examesSelecionadosEl.innerHTML = '<span class="exames-placeholder">— Selecione um ou mais exames —</span>';
+  } else {
+    examesSelecionadosEl.innerHTML = examesSelecionadosForm.map(nome => `
+      <span class="exame-tag">
+        ${escapeHtml(nome)}
+        <button type="button" data-remover-exame="${escapeHtml(nome)}" title="Remover">×</button>
+      </span>
+    `).join('');
+  }
+
+  // Chips disponíveis
+  const termo = normalizar(filtroExamesForm.value);
+  const lista = (cadastrosAtivos.exame || []).map(x => x.nome).filter(nome =>
+    !termo || normalizar(nome).includes(termo)
+  );
+
+  if (lista.length === 0) {
+    examesOpcoesEl.innerHTML = '<span class="exames-placeholder">Nenhum exame encontrado. Cadastre novos exames na aba Admin.</span>';
+    return;
+  }
+
+  examesOpcoesEl.innerHTML = lista.map(nome => {
+    const sel = examesSelecionadosForm.includes(nome);
+    return `<button type="button" class="exame-chip ${sel ? 'selecionado' : ''}" data-exame="${escapeHtml(nome)}">${sel ? '✓ ' : ''}${escapeHtml(nome)}</button>`;
+  }).join('');
+}
+
+function alternarExameForm(nome) {
+  const qtdAntes = examesSelecionadosForm.length;
+  const idx = examesSelecionadosForm.indexOf(nome);
+  if (idx >= 0) {
+    examesSelecionadosForm.splice(idx, 1);
+  } else {
+    examesSelecionadosForm.push(nome);
+  }
+  const qtdDepois = examesSelecionadosForm.length;
+  // Sugere incidências automaticamente se o campo acompanhava a quantidade anterior
+  const valAtual = Number(incidenciasInput.value) || 1;
+  if (qtdDepois > 0 && (valAtual === qtdAntes || valAtual < qtdDepois)) {
+    incidenciasInput.value = qtdDepois;
+  }
+  renderMultiExames();
+}
+
+examesOpcoesEl.addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-exame]');
+  if (!btn) return;
+  alternarExameForm(btn.dataset.exame);
+});
+
+examesSelecionadosEl.addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-remover-exame]');
+  if (!btn) return;
+  alternarExameForm(btn.dataset.removerExame);
+});
+
+filtroExamesForm.addEventListener('input', renderMultiExames);
+
+btnLimparExames.addEventListener('click', () => {
+  examesSelecionadosForm = [];
+  incidenciasInput.value = 1;
+  renderMultiExames();
+});
+
+/* ===== HELPERS DE EDIÇÃO INLINE ===== */
+function montarSelectInline(campo, tipo, valorAtual) {
+  const opcoes = (cadastrosAtivos[tipo] || []).map(x => x.nome);
+  const atual = String(valorAtual ?? '').trim();
+  if (atual && !opcoes.includes(atual)) opcoes.unshift(atual);
+  const optsHtml = opcoes.map(v =>
+    `<option value="${escapeHtml(v)}"${v === atual ? ' selected' : ''}>${escapeHtml(v)}</option>`
+  ).join('');
+  return `<select data-campo="${campo}">${optsHtml}</select>`;
+}
+
+function montarExamesInline(valorAtual) {
+  const selecionados = separarExames(valorAtual);
+  const opcoes = [...new Set([...(cadastrosAtivos.exame || []).map(x => x.nome), ...selecionados])];
+  const itens = opcoes.map(nome => {
+    const checked = selecionados.includes(nome) ? ' checked' : '';
+    return `<label><input type="checkbox" data-exame-inline value="${escapeHtml(nome)}"${checked}> ${escapeHtml(nome)}</label>`;
+  }).join('');
+  return `<div class="exames-inline">${itens}</div>`;
+}
+
+/* ===== ENVIO DE NOVO REGISTRO ===== */
+form.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (!conectado) {
+    mostrarMsg('Servidor SQLite desconectado. Abra pelo iniciar.bat.', 'erro');
+    return;
+  }
+  const dados = {
+    nome:        document.getElementById('nome').value.trim().toUpperCase(),
+    faa:         document.getElementById('faa').value.trim().toUpperCase(),
+    incidencias: Number(incidenciasInput.value),
+    medico:      document.getElementById('medico').value.toUpperCase(),
+    clinica:     document.getElementById('clinica').value.toUpperCase(),
+    exames:      examesSelecionadosForm.join(', ').toUpperCase(),
+    tecnico:     document.getElementById('tecnico').value.trim().toUpperCase()
+  };
+  if (!dados.nome || !dados.faa || !dados.medico || !dados.clinica || !dados.tecnico) {
+    mostrarMsg('Preencha todos os campos obrigatórios.', 'erro');
+    return;
+  }
+  if (examesSelecionadosForm.length === 0) {
+    mostrarMsg('Selecione pelo menos um exame.', 'erro');
+    return;
+  }
+
+  btnEnviar.disabled = true;
+  btnEnviar.textContent = 'Registrando...';
+  limparMsg();
+
+  try {
+    const res = await api('/api/registros', {
+      method: 'POST',
+      body: JSON.stringify(dados)
+    });
+    mostrarMsg('Paciente registrado com Nº ' + res.registro.numero + '.', 'ok');
+    form.reset();
+    examesSelecionadosForm = [];
+    filtroExamesForm.value = '';
+    incidenciasInput.value = 1;
+    fecharPainelExames();
+    renderMultiExames();
+    await recarregarRegistros();
+    document.getElementById('nome').focus();
+  } catch (err) {
+    mostrarMsg('Erro: ' + err.message, 'erro');
+  } finally {
+    btnEnviar.disabled = false;
+    btnEnviar.textContent = 'Registrar Paciente';
+  }
+});
+
+/* ===== CONSULTA ===== */
+function preencherFiltros() {
+  const meses = new Set(), tecnicos = new Set(), clinicas = new Set();
+  registros.forEach(r => {
+    if (r.data && typeof r.data === 'string') {
+      const m = r.data.match(/(\d{2})\/(\d{4})/);
+      if (m) meses.add(m[1] + '/' + m[2]);
+    }
+    if (r.tecnico) tecnicos.add(String(r.tecnico).trim());
+    if (r.clinica) clinicas.add(String(r.clinica).trim());
+  });
+
+  function preencher(sel, valores) {
+    const atual = sel.value;
+    while (sel.options.length > 1) sel.remove(1);
+    [...valores].sort().forEach(v => {
+      const opt = document.createElement('option');
+      opt.value = v; opt.textContent = v;
+      sel.appendChild(opt);
+    });
+    if (atual) sel.value = atual;
+  }
+  preencher(filtroMes, meses);
+  preencher(filtroTecnico, tecnicos);
+  preencher(filtroClinica, clinicas);
+}
+
+function render() {
+  const termo = normalizar(busca.value);
+  const mes = filtroMes.value;
+  const tec = filtroTecnico.value;
+  const cli = filtroClinica.value;
+
+  const filtrados = registros.filter(r => {
+    if (mes) {
+      const m = String(r.data).match(/(\d{2})\/(\d{4})/);
+      if (!m || (m[1] + '/' + m[2]) !== mes) return false;
+    }
+    if (tec && String(r.tecnico).trim() !== tec) return false;
+    if (cli && String(r.clinica).trim() !== cli) return false;
+    if (termo) {
+      const alvo = normalizar([r.numero, r.nome, r.faa, r.medico, r.tecnico, r.exames, r.clinica].join(' '));
+      if (!alvo.includes(termo)) return false;
+    }
+    return true;
+  });
+
+  exibindoEl.textContent = filtrados.length;
+
+  if (filtrados.length === 0) {
+    corpo.innerHTML = '<tr><td colspan="10" class="vazio">Nenhum registro encontrado.</td></tr>';
+    return;
+  }
+
+  corpo.innerHTML = filtrados.map(r => {
+    const id = r.id;
+    const editando = (editandoId === id);
+    return `
+      <tr data-id="${id}">
+        <td>${escapeHtml(r.numero)}</td>
+        <td>${escapeHtml(r.data)}</td>
+        <td>${editando ? `<input type="text" data-campo="nome" value="${escapeHtml(r.nome)}">` : escapeHtml(r.nome)}</td>
+        <td>${editando ? `<input type="text" data-campo="faa" value="${escapeHtml(r.faa)}">` : escapeHtml(r.faa)}</td>
+        <td>${editando ? montarSelectInline('medico', 'medico', r.medico) : escapeHtml(r.medico)}</td>
+        <td>${editando ? montarSelectInline('clinica', 'clinica', r.clinica) : escapeHtml(r.clinica)}</td>
+        <td>${editando ? montarExamesInline(r.exames) : escapeHtml(r.exames)}</td>
+        <td>${editando ? `<input type="number" data-campo="incidencias" value="${escapeHtml(r.incidencias)}" min="1" step="1">` : escapeHtml(r.incidencias)}</td>
+        <td>${editando ? `<input type="text" list="datalist-tecnicos" data-campo="tecnico" value="${escapeHtml(r.tecnico)}">` : escapeHtml(r.tecnico)}</td>
+        <td>
+          <div class="acoes">
+            ${editando
+              ? `<button class="btn-salvar" data-acao="salvar">Salvar</button>
+                 <button class="btn-cancelar" data-acao="cancelar">Cancelar</button>`
+              : `<button class="btn-editar" data-acao="editar">Editar</button>
+                 <button class="btn-excluir" data-acao="excluir">Excluir</button>`}
+          </div>
+        </td>
+      </tr>
+    `;
+  }).join('');
+}
+
+corpo.addEventListener('click', async (e) => {
+  const btn = e.target.closest('button');
+  if (!btn) return;
+  const tr = btn.closest('tr');
+  const id = Number(tr.dataset.id);
+  const acao = btn.dataset.acao;
+
+  if (acao === 'editar') {
+    editandoId = id;
+    render();
+  } else if (acao === 'cancelar') {
+    editandoId = null;
+    render();
+  } else if (acao === 'salvar') {
+    await salvarLinha(tr, id);
+  } else if (acao === 'excluir') {
+    if (confirm('Excluir este registro da listagem? (Fica preservado no histórico interno do SQLite)')) {
+      await excluirLinha(id);
+    }
+  }
+});
+
+async function salvarLinha(tr, id) {
+  const campo = nome => tr.querySelector(`[data-campo="${nome}"]`).value.trim();
+  const examesMarcados = [...tr.querySelectorAll('input[data-exame-inline]:checked')]
+    .map(el => el.value.trim()).filter(Boolean);
+
+  if (examesMarcados.length === 0) {
+    mostrarMsg('Selecione pelo menos um exame ao editar.', 'erro');
+    return;
+  }
+
+  const dados = {
+    nome: campo('nome').toUpperCase(),
+    faa: campo('faa').toUpperCase(),
+    medico: campo('medico').toUpperCase(),
+    clinica: campo('clinica').toUpperCase(),
+    exames: examesMarcados.join(', ').toUpperCase(),
+    incidencias: Number(campo('incidencias')),
+    tecnico: campo('tecnico').toUpperCase()
+  };
+  if (!dados.nome || !dados.faa || !dados.tecnico || !dados.incidencias || dados.incidencias < 1) {
+    mostrarMsg('Nome, FAA, técnico e incidências válidas são obrigatórios.', 'erro');
+    return;
+  }
+  try {
+    await api('/api/registros/' + id, {
+      method: 'PUT',
+      body: JSON.stringify(dados)
+    });
+    editandoId = null;
+    await recarregarRegistros();
+    mostrarMsg('Registro atualizado.', 'ok');
+  } catch (err) {
+    mostrarMsg('Erro ao salvar: ' + err.message, 'erro');
+  }
+}
+
+async function excluirLinha(id) {
+  try {
+    await api('/api/registros/' + id, { method: 'DELETE' });
+    editandoId = null;
+    await recarregarRegistros();
+    mostrarMsg('Registro excluído.', 'ok');
+  } catch (err) {
+    mostrarMsg('Erro ao excluir: ' + err.message, 'erro');
+  }
+}
+
+busca.addEventListener('input', render);
+filtroMes.addEventListener('change', render);
+filtroTecnico.addEventListener('change', render);
+filtroClinica.addEventListener('change', render);
+
+/* ===== ADMIN: LOGIN, SENHA E CADASTROS ===== */
+formAdminLogin.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  limparMsg();
+  try {
+    const res = await api('/api/admin/login', {
+      method: 'POST',
+      body: JSON.stringify({ senha: adminSenhaInput.value })
+    });
+    adminSenhaInput.value = '';
+    adminSenhaPadrao = !!res.senha_padrao;
+    definirAdminSessao(res.token, true);
+    await recarregarCadastros();
+    mostrarMsg('Login de administrador realizado.', 'ok');
+  } catch (err) {
+    mostrarMsg(err.message, 'erro');
+  }
+});
+
+btnAdminSair.addEventListener('click', async () => {
+  try {
+    await api('/api/admin/logout', { method: 'POST', body: '{}' });
+  } catch (e) {}
+  definirAdminSessao('', false);
+  mostrarMsg('Sessão de administrador encerrada.', 'ok');
+});
+
+btnToggleTrocarSenha.addEventListener('click', () => {
+  const visivel = formTrocarSenha.style.display !== 'none';
+  formTrocarSenha.style.display = visivel ? 'none' : 'grid';
+});
+
+formTrocarSenha.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  limparMsg();
+  const senhaAtual = document.getElementById('senhaAtual').value;
+  const senhaNova = document.getElementById('senhaNova').value;
+  try {
+    await api('/api/admin/senha', {
+      method: 'POST',
+      body: JSON.stringify({ senha_atual: senhaAtual, nova_senha: senhaNova })
+    });
+    formTrocarSenha.reset();
+    formTrocarSenha.style.display = 'none';
+    adminSenhaPadrao = false;
+    atualizarTelaAdmin();
+    mostrarMsg('Senha de administrador alterada com sucesso.', 'ok');
+  } catch (err) {
+    mostrarMsg(err.message, 'erro');
+  }
+});
+
+function renderCadastros() {
+  ['medico', 'clinica', 'exame', 'tecnico'].forEach(tipo => {
+    const ul = document.getElementById('lista-' + tipo);
+    if (!ul) return;
+    const itens = cadastrosTodos[tipo] || [];
+    if (itens.length === 0) {
+      ul.innerHTML = '<li class="cadastro-item inativo"><span>Nenhum item cadastrado</span></li>';
+      return;
+    }
+    ul.innerHTML = itens.map(item => `
+      <li class="cadastro-item ${item.ativo ? '' : 'inativo'}" data-id="${item.id}" data-nome="${escapeHtml(item.nome)}" data-ativo="${item.ativo ? '1' : '0'}">
+        <span>${escapeHtml(item.nome)}</span>
+        <div class="cadastro-acoes">
+          <button type="button" data-acao="renomear" title="Editar nome">✏️</button>
+          <button type="button" data-acao="toggle">${item.ativo ? 'Desativar' : 'Reativar'}</button>
+          <button type="button" data-acao="excluir" class="btn-cad-excluir" title="Excluir permanentemente">🗑️</button>
+        </div>
+      </li>
+    `).join('');
+  });
+}
+
+document.querySelectorAll('.cadastro-form').forEach(f => {
+  f.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!conectado || !adminAutenticado) return;
+    const tipo = f.dataset.tipo;
+    const input = f.querySelector('input');
+    const nome = input.value.trim().toUpperCase();
+    if (!nome) return;
+    try {
+      await api('/api/cadastros', {
+        method: 'POST',
+        body: JSON.stringify({ tipo, nome })
+      });
+      input.value = '';
+      await recarregarCadastros();
+      mostrarMsg('Item adicionado com sucesso.', 'ok');
+    } catch (err) {
+      mostrarMsg('Erro ao cadastrar: ' + err.message, 'erro');
+    }
+  });
+});
+
+telaCadastros.addEventListener('click', async (e) => {
+  const btn = e.target.closest('button[data-acao]');
+  if (!btn || !adminAutenticado) return;
+  const li = btn.closest('li');
+  const id = Number(li.dataset.id);
+  const acao = btn.dataset.acao;
+
+  if (acao === 'toggle') {
+    const ativoAtual = li.dataset.ativo === '1';
+    try {
+      await api('/api/cadastros/' + id, {
+        method: 'PUT',
+        body: JSON.stringify({ ativo: !ativoAtual })
+      });
+      await recarregarCadastros();
+      mostrarMsg(ativoAtual ? 'Item desativado.' : 'Item reativado.', 'ok');
+    } catch (err) {
+      mostrarMsg('Erro ao atualizar cadastro: ' + err.message, 'erro');
+    }
+  } else if (acao === 'renomear') {
+    const nomeAtual = li.dataset.nome || '';
+    const novoNome = prompt('Editar nome do item:', nomeAtual);
+    if (novoNome === null) return;
+    const limpo = novoNome.trim().toUpperCase();
+    if (!limpo || limpo === nomeAtual) return;
+    try {
+      await api('/api/cadastros/' + id, {
+        method: 'PUT',
+        body: JSON.stringify({ nome: limpo })
+      });
+      await recarregarCadastros();
+      mostrarMsg('Item atualizado para "' + limpo + '".', 'ok');
+    } catch (err) {
+      mostrarMsg('Erro ao renomear: ' + err.message, 'erro');
+    }
+  } else if (acao === 'excluir') {
+    const nomeItem = li.dataset.nome || '';
+    if (!confirm(`Excluir "${nomeItem}" da lista de seleção?\n(Os registros já salvos anteriormente não serão afetados.)`)) return;
+    try {
+      await api('/api/cadastros/' + id, { method: 'DELETE' });
+      await recarregarCadastros();
+      mostrarMsg('Item "' + nomeItem + '" excluído da lista.', 'ok');
+    } catch (err) {
+      mostrarMsg('Erro ao excluir item: ' + err.message, 'erro');
+    }
+  }
+});
+
+/* ===== MAIÚSCULO EM TEMPO REAL NOS CAMPOS DE TEXTO ===== */
+function forcarMaiusculoInput(el) {
+  if (!el) return;
+  el.addEventListener('input', () => {
+    const pos = el.selectionStart;
+    const up = el.value.toUpperCase();
+    if (el.value !== up) {
+      el.value = up;
+      try { el.setSelectionRange(pos, pos); } catch (e) {}
+    }
+  });
+}
+['nome', 'faa', 'tecnico'].forEach(id => forcarMaiusculoInput(document.getElementById(id)));
+document.querySelectorAll('.cadastro-form input').forEach(forcarMaiusculoInput);
+
+/* ===== INICIALIZAÇÃO ===== */
+carregarTudo();
