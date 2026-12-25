@@ -34,6 +34,7 @@ BASE_DIR = Path(__file__).resolve().parent
 if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
 
+from atualizar import aplicar_atualizacao, verificar_atualizacao
 from exportar_xlsx import gerar_pacote_anual_zip, gerar_relatorio_xlsx
 
 DATA_DIR = BASE_DIR / "data"
@@ -42,7 +43,7 @@ BACKUP_DIR = DATA_DIR / "backups"
 ARQUIVOS_DIR = DATA_DIR / "arquivos"
 EXCEL_ORIGEM = DATA_DIR / "REGISTRO DE PACIENTES.xlsx"
 
-APP_VERSION = "v1.0.1"
+APP_VERSION = "v1.0.2"
 MAX_BACKUPS_DIARIOS = 30
 MAX_BACKUPS_MANUAIS = 20
 
@@ -672,6 +673,13 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
                 })
                 return
 
+            if rota == "/api/admin/verificar-atualizacao":
+                if not self._exigir_admin():
+                    return
+                res = verificar_atualizacao(APP_VERSION)
+                self._enviar_json(res, HTTPStatus.OK if res.get("ok") else HTTPStatus.BAD_GATEWAY)
+                return
+
             if rota == "/api/admin/status":
                 with DB_LOCK:
                     conn = abrir_conexao()
@@ -887,6 +895,13 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
                     )
                     return
                 self._enviar_json({"ok": True, "arquivo": nome_arq, "total": len(regs), "registros": regs})
+                return
+
+            if rota == "/api/admin/atualizar":
+                if not self._exigir_admin():
+                    return
+                res = aplicar_atualizacao(APP_VERSION, criar_backup_fn=lambda: criar_backup(manual=True))
+                self._enviar_json(res, HTTPStatus.OK if res.get("ok") else HTTPStatus.BAD_GATEWAY)
                 return
 
             if rota == "/api/admin/limpar-mes":

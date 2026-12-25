@@ -568,3 +568,80 @@ document.getElementById('btnLimparMesAtual')?.addEventListener('click', async ()
     mostrarMsg('Erro ao limpar mês: ' + err.message, 'erro');
   }
 });
+
+/* ===== ATUALIZAÇÃO VIA GITHUB (ADMIN) ===== */
+let ultimaVersaoRemota = '';
+
+document.getElementById('btnVerificarUpdate')?.addEventListener('click', async () => {
+  const btnVer = document.getElementById('btnVerificarUpdate');
+  const btnApl = document.getElementById('btnAplicarUpdate');
+  const statusEl = document.getElementById('statusUpdateLabel');
+  const notasEl = document.getElementById('notasUpdateBox');
+  const versaoEl = document.getElementById('versaoInstaladaLabel');
+
+  btnVer.disabled = true;
+  btnVer.textContent = '⏳ Verificando...';
+  statusEl.className = 'update-status';
+  statusEl.textContent = 'Consultando GitHub...';
+  notasEl.style.display = 'none';
+  btnApl.disabled = true;
+
+  try {
+    const res = await api('/api/admin/verificar-atualizacao');
+    if (versaoEl && res.versao_atual) versaoEl.textContent = res.versao_atual;
+    if (res.disponivel) {
+      ultimaVersaoRemota = res.versao_remota;
+      statusEl.className = 'update-status disponivel';
+      statusEl.textContent = `Nova versão disponível: ${res.versao_remota}!`;
+      if (res.notas) {
+        notasEl.textContent = res.notas;
+        notasEl.style.display = 'block';
+      }
+      btnApl.disabled = false;
+      mostrarMsg(`Atualização ${res.versao_remota} encontrada no GitHub!`, 'ok');
+    } else {
+      ultimaVersaoRemota = '';
+      statusEl.textContent = `Você já está na versão mais recente (${res.versao_remota}).`;
+      mostrarMsg('O sistema já está atualizado.', 'ok');
+    }
+  } catch (err) {
+    statusEl.textContent = err.message;
+    mostrarMsg(err.message, 'erro');
+  } finally {
+    btnVer.disabled = false;
+    btnVer.textContent = '🔍 Verificar atualização';
+  }
+});
+
+document.getElementById('btnAplicarUpdate')?.addEventListener('click', async () => {
+  const alvo = ultimaVersaoRemota || 'mais recente';
+  if (!confirm(
+    `Atualizar o sistema para a versão ${alvo}?\n\n` +
+    `Um backup automático do banco de pacientes será salvo em data/backups/ antes da atualização.\n` +
+    `Seus dados em data/ não serão apagados.`
+  )) return;
+
+  const btnApl = document.getElementById('btnAplicarUpdate');
+  const statusEl = document.getElementById('statusUpdateLabel');
+  btnApl.disabled = true;
+  btnApl.textContent = '⏳ Baixando e aplicando...';
+  statusEl.textContent = 'Baixando atualização do GitHub...';
+
+  try {
+    const res = await api('/api/admin/atualizar', { method: 'POST', body: '{}' });
+    statusEl.className = 'update-status disponivel';
+    statusEl.textContent = res.mensagem + ' Feche o servidor e abra o atalho novamente.';
+    mostrarMsg(res.mensagem, 'ok');
+    alert(
+      `✅ ${res.mensagem}\n\n` +
+      (res.backup_db ? `Backup preventivo: data/backups/${res.backup_db}\n\n` : '') +
+      `Feche a janela do servidor (iniciar.bat) e abra o atalho novamente para usar a nova versão.`
+    );
+  } catch (err) {
+    statusEl.textContent = 'Erro na atualização: ' + err.message;
+    mostrarMsg('Erro ao atualizar: ' + err.message, 'erro');
+    btnApl.disabled = false;
+  } finally {
+    btnApl.textContent = '⬇️ Atualizar agora';
+  }
+});

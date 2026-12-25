@@ -1,4 +1,4 @@
-# UPA 24 H - Eugênio de Melo — Registro de Radiologia (`v1.0.1`)
+# UPA 24 H - Eugênio de Melo — Registro de Radiologia (`v1.0.2`)
 
 Sistema local e **100% portátil** para registro, consulta, contabilidade e dashboards gerenciais de exames radiológicos — **Prefeitura de São José dos Campos/SP**.
 
@@ -28,7 +28,7 @@ Desenvolvido com **Python (apenas biblioteca padrão)** + **SQLite em modo WAL**
   * Autenticação protegida por senha com hash `PBKDF2-HMAC-SHA256` (senha inicial padrão: `1234`, alterável na própria tela).
   * **Cadastros:** adicionar, renomear, desativar/reativar e excluir Médicos, Clínicas, Exames e Técnicos.
   * **Área de Estudo & Contabilidade:** permite analisar o banco atual ou **recarregar arquivos `.xlsx` / `.zip` antigos para estudo** sem alterar o banco vivo, com matriz `Técnico × Tipo de Exame` e relatório gerencial pronto para impressão/PDF.
-  * **Arquivo & Limpeza:** fechamento anual (backup `.db` + `.zip` anual automático antes de limpar) e botão de emergência para zerar registros de teste do mês corrente.
+  * **Arquivo & Limpeza:** atualização automática via GitHub Releases (preservando `data/` e `python/`), fechamento anual (backup `.db` + `.zip` anual automático antes de limpar) e botão de emergência para zerar registros de teste do mês corrente.
 
 ---
 

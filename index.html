@@ -14,7 +14,7 @@
       <div class="logo"><img src="img/logo.png" alt="Brasão de São José dos Campos"></div>
       <div class="header-text">
         <h1>UPA 24 H - Eugênio de Melo</h1>
-        <p>Prefeitura de São José dos Campos/SP · Registro, consulta, dashboard e administração · <strong>v1.0.1</strong></p>
+        <p>Prefeitura de São José dos Campos/SP · Registro, consulta, dashboard e administração · <strong>v1.0.2</strong></p>
       </div>
     </div>
 
@@ -372,7 +372,23 @@
 
           <!-- SUB-ABA: ENCERRAR / ARQUIVAR ANO -->
           <div id="subabaEncerrar" class="subaba">
-            <div class="encerrar-box">
+            <div class="encerrar-box update-box">
+              <h3>🔄 Atualização do Sistema (GitHub)</h3>
+              <p>
+                Versão instalada: <strong id="versaoInstaladaLabel">v1.0.2</strong> ·
+                <span id="statusUpdateLabel" class="update-status">Clique em "Verificar atualização" para consultar o GitHub.</span>
+              </p>
+              <div id="notasUpdateBox" class="update-notas" style="display:none;"></div>
+              <div class="encerrar-controles">
+                <button type="button" id="btnVerificarUpdate" class="btn-backup">🔍 Verificar atualização</button>
+                <button type="button" id="btnAplicarUpdate" class="btn-update-aplicar" disabled>⬇️ Atualizar agora</button>
+              </div>
+              <p class="encerrar-dica">
+                🛡️ A atualização faz backup automático do banco antes de baixar e <strong>nunca apaga ou altera seus pacientes em <code>data/</code></strong>.
+              </p>
+            </div>
+
+            <div class="encerrar-box" style="margin-top:16px;">
               <h3>🗄️ Fechamento e Arquivamento Anual</h3>
               <p>
                 Para manter o banco de dados leve ao fim do ano, você pode arquivar um ano inteiro:
