@@ -48,6 +48,7 @@ class TestSistemaRadiologia(unittest.TestCase):
             servidor.DB_PATH,
             servidor.BACKUP_DIR,
             servidor.ARQUIVOS_DIR,
+            servidor.LOGO_CUSTOM_PATH,
             servidor.EXCEL_ORIGEM,
             servidor.MINI_RIS,
         )
@@ -55,6 +56,7 @@ class TestSistemaRadiologia(unittest.TestCase):
         servidor.DB_PATH = servidor.DATA_DIR / "radiologia.db"
         servidor.BACKUP_DIR = servidor.DATA_DIR / "backups"
         servidor.ARQUIVOS_DIR = servidor.DATA_DIR / "arquivos"
+        servidor.LOGO_CUSTOM_PATH = servidor.DATA_DIR / "logo_custom.png"
         servidor.EXCEL_ORIGEM = servidor.DATA_DIR / "inexistente.xlsx"
         servidor.ADMIN_TOKENS.clear()
 
@@ -62,7 +64,7 @@ class TestSistemaRadiologia(unittest.TestCase):
 
         # Sobe Mini-RIS em porta livre
         cls.mwl_port = _porta_livre()
-        servidor.MINI_RIS = MiniRisService(servidor.buscar_registros_mwl)
+        servidor.MINI_RIS = MiniRisService(servidor.buscar_registros_mwl, servidor.buscar_codigos_exames)
         cfg = servidor.salvar_config_mwl({
             "ativo": True,
             "host": "127.0.0.1",
@@ -90,6 +92,7 @@ class TestSistemaRadiologia(unittest.TestCase):
             servidor.DB_PATH,
             servidor.BACKUP_DIR,
             servidor.ARQUIVOS_DIR,
+            servidor.LOGO_CUSTOM_PATH,
             servidor.EXCEL_ORIGEM,
             servidor.MINI_RIS,
         ) = cls._orig_paths
@@ -244,7 +247,7 @@ class TestSistemaRadiologia(unittest.TestCase):
         self.assertEqual(st, 200)
         self.assertTrue(db_bytes.startswith(b"SQLite format 3\x00"))
 
-    # 6. Mini-RIS DICOM Worklist (C-ECHO + C-FIND para VXvue DX e Agfa CR)
+    # 6. Mini-RIS DICOM Worklist (Perfis independentes VXvue DX e Agfa CR, StationName, OperatorsName, SPS individual e >500 pendentes)
     @unittest.skipUnless(DICOM_DISPONIVEL, "pydicom/pynetdicom não instalados")
     def test_06_dicom_worklist_vxvue_e_agfa(self):
         from pydicom.dataset import Dataset
@@ -252,43 +255,117 @@ class TestSistemaRadiologia(unittest.TestCase):
         from pynetdicom import AE
         from pynetdicom.sop_class import ModalityWorklistInformationFind, Verification
 
-        ae = AE(ae_title="CI_TEST_SCU")
-        ae.add_requested_context(Verification)
-        ae.add_requested_context(ModalityWorklistInformationFind)
-        assoc = ae.associate("127.0.0.1", self.mwl_port, ae_title="UPAMWL")
-        self.assertTrue(assoc.is_established, "Falha na associação DICOM MWL")
-        try:
-            echo = assoc.send_c_echo()
-            self.assertEqual(echo.Status, 0x0000)
-
-            for mod, aet in (("DX", "VXVUE"), ("CR", "AGFA_CR15")):
+        def _query(calling_aet, mod="", station_aet="", station_name="", nome=""):
+            ae = AE(ae_title=calling_aet)
+            ae.add_requested_context(Verification)
+            ae.add_requested_context(ModalityWorklistInformationFind)
+            assoc = ae.associate("127.0.0.1", self.mwl_port, ae_title="UPAMWL")
+            self.assertTrue(assoc.is_established, f"Falha na associação {calling_aet}")
+            try:
+                self.assertEqual(assoc.send_c_echo().Status, 0x0000)
                 q = Dataset()
                 q.PatientID = ""
-                q.PatientName = "MARIA^*"
+                q.PatientName = nome
                 q.AccessionNumber = ""
                 sps = Dataset()
                 sps.Modality = mod
-                sps.ScheduledStationAETitle = aet
+                sps.ScheduledStationAETitle = station_aet
+                sps.ScheduledStationName = station_name
                 sps.ScheduledProcedureStepStartDate = ""
                 q.ScheduledProcedureStepSequence = Sequence([sps])
-
-                encontrados = []
+                itens = []
                 for status, ident in assoc.send_c_find(q, ModalityWorklistInformationFind):
                     if status and status.Status in (0xFF00, 0xFF01) and ident is not None:
-                        encontrados.append(ident)
-                self.assertGreaterEqual(len(encontrados), 1)
-                sps_r = encontrados[0].ScheduledProcedureStepSequence[0]
-                self.assertEqual(sps_r.Modality, mod)
-                self.assertEqual(str(sps_r.ScheduledStationAETitle).strip(), aet)
-                self.assertEqual(str(sps_r.ScheduledProcedureStepStatus), "SCHEDULED")
-                self.assertEqual(str(encontrados[0].PatientName), "MARIA SOUZA")
-                self.assertEqual(str(encontrados[0].PatientID), "FAA-101")
-        finally:
-            assoc.release()
+                        itens.append(ident)
+                return itens
+            finally:
+                assoc.release()
 
-    # 7. Limpeza de emergência do mês corrente
-    def test_07_limpar_mes_emergencia(self):
+        # 6a) Perfil DR (VXvue) com busca parcial PersonName e StationName válido
+        itens_dr = _query("VXVUE", mod="DX", station_aet="VXVUE", station_name="DR_VXVUE", nome="MARIA^*")
+        self.assertGreaterEqual(len(itens_dr), 1)
+        sps_dr = itens_dr[0].ScheduledProcedureStepSequence[0]
+        self.assertEqual(str(sps_dr.Modality), "DX")
+        self.assertEqual(str(sps_dr.ScheduledStationAETitle).strip(), "VXVUE")
+        self.assertEqual(str(sps_dr.ScheduledProcedureStepStatus), "SCHEDULED")
+        self.assertEqual(str(getattr(sps_dr, "ScheduledPerformingPhysicianName", "")), "")
+        self.assertEqual(str(getattr(itens_dr[0], "OperatorsName", "")), "RACHID")
+
+        # 6b) Perfil CR (Agfa CR 15-X) consultando SEM Modality -> deve responder CR (não DX!)
+        itens_cr = _query("AGFA_CR15", mod="", station_aet="AGFA_CR15")
+        self.assertGreaterEqual(len(itens_cr), 1)
+        self.assertEqual(str(itens_cr[0].ScheduledProcedureStepSequence[0].Modality), "CR")
+
+        # 6c) Filtro StationName inexistente -> 0 resultados
+        self.assertEqual(len(_query("VXVUE", mod="DX", station_name="OUTRA_SALA")), 0)
+
+        # 6d) Modo SPS individual por exame (MARIA SOUZA tem 2 exames: TÓRAX PA, BACIA)
         token = self._login_admin()
+        self._req("/api/admin/mwl/config", "PUT", {"sps_por_exame": True, "porta": self.mwl_port}, token=token)
+        itens_sps = _query("VXVUE", mod="DX", nome="MARIA^*")
+        self.assertEqual(len(itens_sps[0].ScheduledProcedureStepSequence), 2)
+        self._req("/api/admin/mwl/config", "PUT", {"sps_por_exame": False, "porta": self.mwl_port}, token=token)
+
+        # 6e) Mais de 500 registros pendentes (520) -> nenhum descartado!
+        conn = servidor.abrir_conexao()
+        try:
+            agora = servidor.agora_iso()
+            conn.executemany(
+                """
+                INSERT INTO registros (numero, data_hora, nome, faa, medico, clinica, exames, incidencias, tecnico, mwl_status)
+                VALUES (?, ?, ?, ?, 'DR TESTE', 'ADULTO', 'TÓRAX PA', 1, 'LEONARDO', 'PENDENTE')
+                """,
+                [(i + 10, agora, f"PACIENTE LOTE {i}", f"LOTE-{i}") for i in range(520)],
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+        todos_cr = _query("AGFA_CR15", mod="CR")
+        self.assertGreaterEqual(len(todos_cr), 521, "Limite arbitrário descartou registros pendentes!")
+
+    # 7. Identidade Visual (White-label), Status de Execução, Auditoria e Limpeza de Emergência
+    def test_07_identidade_auditoria_e_limpar_mes(self):
+        token = self._login_admin()
+
+        # Identidade (título/subtítulo + upload e restauração de logo PNG)
+        st, _, raw = self._req(
+            "/api/admin/identidade",
+            "PUT",
+            {"titulo": "UPA 24 H - Novo Horizonte", "subtitulo": "Prefeitura Teste"},
+            token=token,
+        )
+        self.assertEqual(st, 200)
+        self.assertEqual(json.loads(raw.decode())["identidade"]["titulo"], "UPA 24 H - Novo Horizonte")
+
+        png_minimo = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
+        st, _, raw = self._req(
+            "/api/admin/identidade/logo",
+            "POST",
+            png_minimo,
+            token=token,
+            content_type="image/png",
+        )
+        self.assertEqual(st, 200)
+        self.assertTrue(json.loads(raw.decode())["identidade"]["logo_custom"])
+        st, _, logo_bytes = self._req("/api/logo")
+        self.assertEqual(st, 200)
+        self.assertEqual(logo_bytes, png_minimo)
+
+        st, _, raw = self._req("/api/admin/identidade/logo", "DELETE", token=token)
+        self.assertEqual(st, 200)
+        self.assertFalse(json.loads(raw.decode())["identidade"]["logo_custom"])
+
+        # Status de Execução separado do MWL + Auditoria (registro_eventos)
+        st, _, _ = self._req("/api/registros/1/execucao", "PUT", {"status_exame": "REALIZADO"})
+        self.assertEqual(st, 200)
+        st, _, raw = self._req("/api/admin/auditoria?limit=50", token=token)
+        self.assertEqual(st, 200)
+        acoes = {e["acao"] for e in json.loads(raw.decode())["eventos"]}
+        self.assertIn("REGISTRO_CRIADO", acoes)
+        self.assertIn("STATUS_EXAME_ALTERADO", acoes)
+
+        # Limpeza de emergência do mês corrente
         st, _, raw = self._req("/api/admin/limpar-mes", "POST", {}, token=token)
         self.assertEqual(st, 200)
         res = json.loads(raw.decode("utf-8"))

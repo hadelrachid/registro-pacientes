@@ -35,16 +35,28 @@ if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
 
 from atualizar import aplicar_atualizacao, verificar_atualizacao
-from dicom_mwl import CONFIG_MWL_PADRAO, MiniRisService
+from dicom_mwl import (
+    CONFIG_MWL_PADRAO,
+    MiniRisService,
+    detectar_ip_local,
+    gerar_codigo_exame_estavel,
+    mesclar_config_mwl,
+)
 from exportar_xlsx import gerar_pacote_anual_zip, gerar_relatorio_xlsx
 
 DATA_DIR = BASE_DIR / "data"
 DB_PATH = DATA_DIR / "radiologia.db"
 BACKUP_DIR = DATA_DIR / "backups"
 ARQUIVOS_DIR = DATA_DIR / "arquivos"
+LOGO_CUSTOM_PATH = DATA_DIR / "logo_custom.png"
+LOGO_PADRAO_PATH = BASE_DIR / "img" / "logo.png"
 EXCEL_ORIGEM = DATA_DIR / "REGISTRO DE PACIENTES.xlsx"
 
-APP_VERSION = "v1.1.1"
+APP_VERSION = "v1.2.0"
+IDENTIDADE_PADRAO = {
+    "titulo": "UPA 24 H - Eugênio de Melo",
+    "subtitulo": "Prefeitura de São José dos Campos/SP",
+}
 MAX_BACKUPS_DIARIOS = 30
 MAX_BACKUPS_MANUAIS = 20
 
@@ -338,6 +350,18 @@ def inicializar_banco() -> dict:
                     chave TEXT PRIMARY KEY,
                     valor TEXT NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS registro_eventos (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    data_hora TEXT NOT NULL,
+                    registro_id INTEGER,
+                    acao TEXT NOT NULL,
+                    operador TEXT NOT NULL DEFAULT '',
+                    estacao TEXT NOT NULL DEFAULT 'WEB',
+                    detalhes TEXT NOT NULL DEFAULT ''
+                );
+                CREATE INDEX IF NOT EXISTS idx_eventos_data ON registro_eventos(data_hora DESC);
+                CREATE INDEX IF NOT EXISTS idx_eventos_reg ON registro_eventos(registro_id);
                 """
             )
             conn.commit()
@@ -360,10 +384,27 @@ def inicializar_banco() -> dict:
                 conn.execute("ALTER TABLE registros ADD COLUMN sexo TEXT NOT NULL DEFAULT ''")
             if "mwl_status" not in colunas_reg:
                 conn.execute("ALTER TABLE registros ADD COLUMN mwl_status TEXT NOT NULL DEFAULT 'PENDENTE'")
+            if "status_exame" not in colunas_reg:
+                conn.execute("ALTER TABLE registros ADD COLUMN status_exame TEXT NOT NULL DEFAULT 'NAO_INICIADO'")
+            if "observacoes" not in colunas_reg:
+                conn.execute("ALTER TABLE registros ADD COLUMN observacoes TEXT NOT NULL DEFAULT ''")
             if not conn.execute("SELECT valor FROM meta WHERE chave = 'mwl_config'").fetchone():
                 conn.execute(
                     "INSERT INTO meta (chave, valor) VALUES ('mwl_config', ?)",
                     (json.dumps(CONFIG_MWL_PADRAO, ensure_ascii=False),),
+                )
+
+            # Migração segura: código estável de procedimento nos cadastros de exames
+            colunas_cad = {row["name"] for row in conn.execute("PRAGMA table_info(cadastros)").fetchall()}
+            if "codigo" not in colunas_cad:
+                conn.execute("ALTER TABLE cadastros ADD COLUMN codigo TEXT NOT NULL DEFAULT ''")
+            exames_sem_cod = conn.execute(
+                "SELECT id, nome FROM cadastros WHERE tipo = 'exame' AND (codigo IS NULL OR codigo = '')"
+            ).fetchall()
+            for ex_row in exames_sem_cod:
+                conn.execute(
+                    "UPDATE cadastros SET codigo = ? WHERE id = ?",
+                    (gerar_codigo_exame_estavel(ex_row["nome"]), ex_row["id"]),
                 )
             conn.commit()
 
@@ -544,7 +585,79 @@ def serializar_registro(row: sqlite3.Row) -> dict:
         "data_nascimento": row["data_nascimento"] if "data_nascimento" in chaves else "",
         "sexo": row["sexo"] if "sexo" in chaves else "",
         "mwl_status": row["mwl_status"] if "mwl_status" in chaves else "PENDENTE",
+        "status_exame": row["status_exame"] if "status_exame" in chaves else "NAO_INICIADO",
+        "observacoes": row["observacoes"] if "observacoes" in chaves else "",
     }
+
+
+def registrar_evento_auditoria(
+    acao: str,
+    registro_id=None,
+    operador: str = "",
+    estacao: str = "WEB",
+    detalhes: str = "",
+    conn: sqlite3.Connection = None,
+) -> None:
+    """Grava evento imutável na tabela registro_eventos."""
+    fechar = conn is None
+    if fechar:
+        conn = abrir_conexao()
+    try:
+        conn.execute(
+            """
+            INSERT INTO registro_eventos (data_hora, registro_id, acao, operador, estacao, detalhes)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (agora_iso(), registro_id, acao, str(operador or "")[:64], str(estacao or "WEB")[:32], str(detalhes or "")[:300]),
+        )
+        if fechar:
+            conn.commit()
+    finally:
+        if fechar:
+            conn.close()
+
+
+def ler_identidade() -> dict:
+    with DB_LOCK:
+        conn = abrir_conexao()
+        try:
+            row = conn.execute("SELECT valor FROM meta WHERE chave = 'identidade'").fetchone()
+        finally:
+            conn.close()
+    dados = dict(IDENTIDADE_PADRAO)
+    if row:
+        try:
+            salvo = json.loads(row["valor"])
+            if isinstance(salvo, dict):
+                if salvo.get("titulo"):
+                    dados["titulo"] = str(salvo["titulo"]).strip()[:80]
+                if "subtitulo" in salvo:
+                    dados["subtitulo"] = str(salvo["subtitulo"]).strip()[:100]
+        except Exception:
+            pass
+    dados["logo_custom"] = LOGO_CUSTOM_PATH.is_file()
+    return dados
+
+
+def salvar_identidade(novo: dict) -> dict:
+    atual = ler_identidade()
+    titulo = str((novo or {}).get("titulo", atual["titulo"])).strip()[:80]
+    subtitulo = str((novo or {}).get("subtitulo", atual["subtitulo"])).strip()[:100]
+    if not titulo:
+        titulo = IDENTIDADE_PADRAO["titulo"]
+    payload = {"titulo": titulo, "subtitulo": subtitulo}
+    with DB_LOCK:
+        conn = abrir_conexao()
+        try:
+            conn.execute(
+                "INSERT OR REPLACE INTO meta (chave, valor) VALUES ('identidade', ?)",
+                (json.dumps(payload, ensure_ascii=False),),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+    payload["logo_custom"] = LOGO_CUSTOM_PATH.is_file()
+    return payload
 
 
 def ler_config_mwl() -> dict:
@@ -556,17 +669,31 @@ def ler_config_mwl() -> dict:
             conn.close()
     if row:
         try:
-            return {**CONFIG_MWL_PADRAO, **json.loads(row["valor"])}
+            return mesclar_config_mwl(json.loads(row["valor"]))
         except Exception:
             pass
-    return dict(CONFIG_MWL_PADRAO)
+    return mesclar_config_mwl({})
+
+
+def _sanitizar_perfil_mwl(perfil_raw: dict, padrao: dict) -> dict:
+    p = {**padrao, **(perfil_raw if isinstance(perfil_raw, dict) else {})}
+    mod = str(p.get("modalidade") or padrao["modalidade"]).strip().upper()
+    return {
+        "ativo": bool(p.get("ativo", True)),
+        "modalidade": mod if mod in ("DX", "CR", "DR") else padrao["modalidade"],
+        "calling_aet": str(p.get("calling_aet") or padrao["calling_aet"]).strip().upper()[:16],
+        "station_aet": str(p.get("station_aet") or padrao["station_aet"]).strip().upper()[:16],
+        "station_name": str(p.get("station_name") or padrao["station_name"]).strip()[:16],
+        "ip_permitido": str(p.get("ip_permitido") or "").strip()[:45],
+    }
 
 
 def salvar_config_mwl(nova_cfg: dict) -> dict:
     atual = ler_config_mwl()
-    combinada = {**atual, **(nova_cfg or {})}
+    combinada = mesclar_config_mwl({**atual, **(nova_cfg or {})})
     combinada["ativo"] = bool(combinada.get("ativo", True))
-    combinada["host"] = str(combinada.get("host") or "127.0.0.1").strip()
+    host_raw = str(combinada.get("host") or "127.0.0.1").strip()
+    combinada["host"] = host_raw if host_raw in ("127.0.0.1", "0.0.0.0") else "127.0.0.1"
     try:
         porta = int(combinada.get("porta") or 4006)
         combinada["porta"] = porta if 1024 <= porta <= 65535 else 4006
@@ -580,6 +707,9 @@ def salvar_config_mwl(nova_cfg: dict) -> dict:
     combinada["instituicao"] = str(combinada.get("instituicao") or "UPA 24 H - EUGENIO DE MELO").strip()[:64]
     combinada["remover_acentos"] = bool(combinada.get("remover_acentos", False))
     combinada["apenas_pendentes"] = bool(combinada.get("apenas_pendentes", True))
+    combinada["sps_por_exame"] = bool(combinada.get("sps_por_exame", False))
+    combinada["perfil_dr"] = _sanitizar_perfil_mwl(combinada.get("perfil_dr"), CONFIG_MWL_PADRAO["perfil_dr"])
+    combinada["perfil_cr"] = _sanitizar_perfil_mwl(combinada.get("perfil_cr"), CONFIG_MWL_PADRAO["perfil_cr"])
 
     with DB_LOCK:
         conn = abrir_conexao()
@@ -595,6 +725,7 @@ def salvar_config_mwl(nova_cfg: dict) -> dict:
 
 
 def buscar_registros_mwl(apenas_pendentes: bool = True) -> list:
+    """Retorna todos os registros elegíveis para a Worklist (sem limite arbitrário)."""
     with DB_LOCK:
         conn = abrir_conexao()
         try:
@@ -606,7 +737,6 @@ def buscar_registros_mwl(apenas_pendentes: bool = True) -> list:
                     FROM registros
                     WHERE excluido = 0 AND mwl_status = 'PENDENTE'
                     ORDER BY data_hora DESC, id DESC
-                    LIMIT 500
                     """
                 ).fetchall()
             else:
@@ -617,7 +747,6 @@ def buscar_registros_mwl(apenas_pendentes: bool = True) -> list:
                     FROM registros
                     WHERE excluido = 0
                     ORDER BY data_hora DESC, id DESC
-                    LIMIT 500
                     """
                 ).fetchall()
         finally:
@@ -625,7 +754,23 @@ def buscar_registros_mwl(apenas_pendentes: bool = True) -> list:
     return [serializar_registro(r) for r in rows]
 
 
-MINI_RIS = MiniRisService(buscar_registros_mwl)
+def buscar_codigos_exames() -> dict:
+    """Retorna mapa {NOME_EXAME_UPPER: CODIGO_ESTAVEL} do catálogo de exames."""
+    with DB_LOCK:
+        conn = abrir_conexao()
+        try:
+            rows = conn.execute(
+                "SELECT nome, codigo FROM cadastros WHERE tipo = 'exame'"
+            ).fetchall()
+        finally:
+            conn.close()
+    return {
+        str(r["nome"]).strip().upper(): (str(r["codigo"] or "").strip().upper() or gerar_codigo_exame_estavel(r["nome"]))
+        for r in rows
+    }
+
+
+MINI_RIS = MiniRisService(buscar_registros_mwl, buscar_codigos_exames)
 
 
 def obter_proximo_numero(conn: sqlite3.Connection, mes_iso: str = None) -> int:
@@ -758,7 +903,7 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
                         rows = conn.execute(
                             """
                             SELECT id, numero, data_hora, nome, faa, medico, clinica, exames, incidencias, tecnico,
-                                   data_nascimento, sexo, mwl_status
+                                   data_nascimento, sexo, mwl_status, status_exame, observacoes
                             FROM registros
                             WHERE excluido = 0
                             ORDER BY substr(data_hora, 1, 7) ASC, numero ASC, id ASC
@@ -775,8 +920,69 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
                 })
                 return
 
+            if rota == "/api/identidade":
+                self._enviar_json({"ok": True, "identidade": ler_identidade()})
+                return
+
+            if rota == "/api/logo":
+                alvo = LOGO_CUSTOM_PATH if LOGO_CUSTOM_PATH.is_file() else LOGO_PADRAO_PATH
+                if not alvo.is_file():
+                    self.send_error(HTTPStatus.NOT_FOUND, "Logo não encontrado")
+                    return
+                conteudo = alvo.read_bytes()
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", "image/png")
+                self.send_header("Content-Length", str(len(conteudo)))
+                self.send_header("Cache-Control", "no-cache")
+                self.end_headers()
+                self.wfile.write(conteudo)
+                return
+
             if rota == "/api/mwl/status":
                 self._enviar_json({"ok": True, "mwl": MINI_RIS.status()})
+                return
+
+            if rota == "/api/admin/identidade":
+                if not self._exigir_admin():
+                    return
+                ident = salvar_identidade(body)
+                self._enviar_json({"ok": True, "identidade": ident})
+                return
+
+            if rota == "/api/admin/auditoria":
+                if not self._exigir_admin():
+                    return
+                try:
+                    limite = max(1, min(500, int(qs.get("limit", ["100"])[0])))
+                except ValueError:
+                    limite = 100
+                with DB_LOCK:
+                    conn = abrir_conexao()
+                    try:
+                        rows = conn.execute(
+                            """
+                            SELECT id, data_hora, registro_id, acao, operador, estacao, detalhes
+                            FROM registro_eventos
+                            ORDER BY id DESC
+                            LIMIT ?
+                            """,
+                            (limite,),
+                        ).fetchall()
+                    finally:
+                        conn.close()
+                eventos = [
+                    {
+                        "id": r["id"],
+                        "data_hora": iso_para_br(r["data_hora"]),
+                        "registro_id": r["registro_id"],
+                        "acao": r["acao"],
+                        "operador": r["operador"],
+                        "estacao": r["estacao"],
+                        "detalhes": r["detalhes"],
+                    }
+                    for r in rows
+                ]
+                self._enviar_json({"ok": True, "eventos": eventos})
                 return
 
             if rota == "/api/admin/mwl/config":
@@ -815,11 +1021,11 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
                     try:
                         if incluir_inativos:
                             rows = conn.execute(
-                                "SELECT id, tipo, nome, ativo FROM cadastros ORDER BY tipo, nome COLLATE NOCASE"
+                                "SELECT id, tipo, nome, ativo, codigo FROM cadastros ORDER BY tipo, nome COLLATE NOCASE"
                             ).fetchall()
                         else:
                             rows = conn.execute(
-                                "SELECT id, tipo, nome, ativo FROM cadastros WHERE ativo = 1 ORDER BY tipo, nome COLLATE NOCASE"
+                                "SELECT id, tipo, nome, ativo, codigo FROM cadastros WHERE ativo = 1 ORDER BY tipo, nome COLLATE NOCASE"
                             ).fetchall()
                     finally:
                         conn.close()
@@ -829,6 +1035,7 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
                         "id": r["id"],
                         "nome": r["nome"],
                         "ativo": bool(r["ativo"]),
+                        "codigo": r["codigo"] or "",
                     })
                 self._enviar_json({"ok": True, "cadastros": agrupado})
                 return
@@ -870,7 +1077,10 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
                     )
                     return
 
-                zip_bytes, nome_zip = gerar_pacote_anual_zip(regs_do_ano, ano)
+                ident = ler_identidade()
+                zip_bytes, nome_zip = gerar_pacote_anual_zip(
+                    regs_do_ano, ano, titulo=ident["titulo"], subtitulo=ident["subtitulo"]
+                )
                 self.send_response(HTTPStatus.OK)
                 self.send_header("Content-Type", "application/zip")
                 self.send_header("Content-Disposition", f'attachment; filename="{nome_zip}"')
@@ -911,8 +1121,10 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
                         continue
                     filtrados.append(r)
 
+                ident = ler_identidade()
                 xlsx_bytes, nome_arq = gerar_relatorio_xlsx(
-                    filtrados, mes=mes, tecnico=tec, clinica=cli
+                    filtrados, mes=mes, tecnico=tec, clinica=cli,
+                    titulo=ident["titulo"], subtitulo=ident["subtitulo"],
                 )
                 nome_ascii = unicodedata.normalize("NFKD", nome_arq).encode("ascii", "ignore").decode("ascii") or "Relatorio.xlsx"
                 self.send_response(HTTPStatus.OK)
@@ -972,7 +1184,11 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
                 mes = str(body.get("mes", "")).strip()
                 tec = str(body.get("tecnico", "")).strip()
                 cli = str(body.get("clinica", "")).strip()
-                xlsx_bytes, nome_arq = gerar_relatorio_xlsx(regs, mes=mes, tecnico=tec, clinica=cli)
+                ident = ler_identidade()
+                xlsx_bytes, nome_arq = gerar_relatorio_xlsx(
+                    regs, mes=mes, tecnico=tec, clinica=cli,
+                    titulo=ident["titulo"], subtitulo=ident["subtitulo"],
+                )
                 nome_ascii = unicodedata.normalize("NFKD", nome_arq).encode("ascii", "ignore").decode("ascii") or "Estudo.xlsx"
                 self.send_response(HTTPStatus.OK)
                 self.send_header("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
@@ -1007,6 +1223,24 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
                     )
                     return
                 self._enviar_json({"ok": True, "arquivo": nome_arq, "total": len(regs), "registros": regs})
+                return
+
+            if rota == "/api/admin/identidade/logo":
+                if not self._exigir_admin():
+                    return
+                tamanho = int(self.headers.get("Content-Length", "0") or "0")
+                if tamanho <= 0 or tamanho > 3 * 1024 * 1024:
+                    self._enviar_json({"ok": False, "erro": "Imagem vazia ou maior que 3 MB."}, HTTPStatus.BAD_REQUEST)
+                    return
+                bruto = self.rfile.read(tamanho)
+                if not bruto.startswith(b"\x89PNG\r\n\x1a\n"):
+                    self._enviar_json({"ok": False, "erro": "Formato inválido. Envie uma imagem PNG válida."}, HTTPStatus.BAD_REQUEST)
+                    return
+                DATA_DIR.mkdir(parents=True, exist_ok=True)
+                tmp = LOGO_CUSTOM_PATH.with_suffix(".png.tmp")
+                tmp.write_bytes(bruto)
+                os.replace(str(tmp), str(LOGO_CUSTOM_PATH))
+                self._enviar_json({"ok": True, "identidade": ler_identidade()})
                 return
 
             if rota == "/api/admin/atualizar":
@@ -1150,11 +1384,19 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
                         novo = conn.execute(
                             """
                             SELECT id, numero, data_hora, nome, faa, medico, clinica, exames, incidencias, tecnico,
-                                   data_nascimento, sexo, mwl_status
+                                   data_nascimento, sexo, mwl_status, status_exame, observacoes
                             FROM registros WHERE id = ?
                             """,
                             (cur.lastrowid,),
                         ).fetchone()
+                        registrar_evento_auditoria(
+                            "REGISTRO_CRIADO",
+                            registro_id=cur.lastrowid,
+                            operador=tecnico,
+                            detalhes=f"Nº {numero} · FAA {faa} · Exames: {exames}",
+                            conn=conn,
+                        )
+                        conn.commit()
                         prox = obter_proximo_numero(conn, mes_iso)
                     finally:
                         conn.close()
@@ -1238,6 +1480,9 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
                     return
                 tipo = str(body.get("tipo", "")).strip().lower()
                 nome = str(body.get("nome", "")).strip().upper()
+                codigo = str(body.get("codigo", "")).strip().upper()[:16]
+                if tipo == "exame" and not codigo and nome:
+                    codigo = gerar_codigo_exame_estavel(nome)
                 if tipo not in ("medico", "clinica", "exame", "tecnico") or not nome:
                     self._enviar_json(
                         {"ok": False, "erro": "Tipo ou nome inválido."},
@@ -1249,23 +1494,28 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
                     conn = abrir_conexao()
                     try:
                         existente = conn.execute(
-                            "SELECT id, ativo FROM cadastros WHERE tipo = ? AND LOWER(nome) = LOWER(?)",
+                            "SELECT id, ativo, codigo FROM cadastros WHERE tipo = ? AND LOWER(nome) = LOWER(?)",
                             (tipo, nome),
                         ).fetchone()
                         if existente:
-                            conn.execute("UPDATE cadastros SET ativo = 1, nome = ? WHERE id = ?", (nome, existente["id"]))
+                            cod_final = codigo or existente["codigo"] or (gerar_codigo_exame_estavel(nome) if tipo == "exame" else "")
+                            conn.execute(
+                                "UPDATE cadastros SET ativo = 1, nome = ?, codigo = ? WHERE id = ?",
+                                (nome, cod_final, existente["id"]),
+                            )
                             cid = existente["id"]
                         else:
                             cur = conn.execute(
-                                "INSERT INTO cadastros (tipo, nome, ativo) VALUES (?, ?, 1)",
-                                (tipo, nome),
+                                "INSERT INTO cadastros (tipo, nome, ativo, codigo) VALUES (?, ?, 1, ?)",
+                                (tipo, nome, codigo),
                             )
                             cid = cur.lastrowid
+                            cod_final = codigo
                         conn.commit()
                     finally:
                         conn.close()
 
-                self._enviar_json({"ok": True, "id": cid, "tipo": tipo, "nome": nome}, HTTPStatus.CREATED)
+                self._enviar_json({"ok": True, "id": cid, "tipo": tipo, "nome": nome, "codigo": cod_final}, HTTPStatus.CREATED)
                 return
 
             if rota == "/api/backup":
@@ -1288,6 +1538,49 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
         rota = urllib.parse.urlsplit(self.path).path
         try:
             body = self._ler_json()
+
+            if rota == "/api/admin/identidade":
+                if not self._exigir_admin():
+                    return
+                ident = salvar_identidade(body)
+                self._enviar_json({"ok": True, "identidade": ident})
+                return
+
+            if rota == "/api/admin/auditoria":
+                if not self._exigir_admin():
+                    return
+                try:
+                    limite = max(1, min(500, int(qs.get("limit", ["100"])[0])))
+                except ValueError:
+                    limite = 100
+                with DB_LOCK:
+                    conn = abrir_conexao()
+                    try:
+                        rows = conn.execute(
+                            """
+                            SELECT id, data_hora, registro_id, acao, operador, estacao, detalhes
+                            FROM registro_eventos
+                            ORDER BY id DESC
+                            LIMIT ?
+                            """,
+                            (limite,),
+                        ).fetchall()
+                    finally:
+                        conn.close()
+                eventos = [
+                    {
+                        "id": r["id"],
+                        "data_hora": iso_para_br(r["data_hora"]),
+                        "registro_id": r["registro_id"],
+                        "acao": r["acao"],
+                        "operador": r["operador"],
+                        "estacao": r["estacao"],
+                        "detalhes": r["detalhes"],
+                    }
+                    for r in rows
+                ]
+                self._enviar_json({"ok": True, "eventos": eventos})
+                return
 
             if rota == "/api/admin/mwl/config":
                 if not self._exigir_admin():
@@ -1314,10 +1607,55 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
                         if cur.rowcount == 0:
                             self._enviar_json({"ok": False, "erro": "Registro não encontrado."}, HTTPStatus.NOT_FOUND)
                             return
+                        registrar_evento_auditoria(
+                            "STATUS_MWL_ALTERADO",
+                            registro_id=reg_id,
+                            detalhes=f"MWL -> {novo_status}",
+                            conn=conn,
+                        )
                         conn.commit()
                     finally:
                         conn.close()
                 self._enviar_json({"ok": True, "id": reg_id, "mwl_status": novo_status})
+                return
+
+            m_exec = re.match(r"^/api/registros/(\d+)/execucao$", rota)
+            if m_exec:
+                reg_id = int(m_exec.group(1))
+                status_ex = str(body.get("status_exame", "")).strip().upper()
+                if status_ex not in ("NAO_INICIADO", "EM_ANDAMENTO", "REALIZADO", "CANCELADO"):
+                    self._enviar_json(
+                        {"ok": False, "erro": "Status de execução inválido."},
+                        HTTPStatus.BAD_REQUEST,
+                    )
+                    return
+                obs = str(body.get("observacoes", "")).strip()[:300] if "observacoes" in body else None
+                with DB_LOCK:
+                    conn = abrir_conexao()
+                    try:
+                        if obs is not None:
+                            cur = conn.execute(
+                                "UPDATE registros SET status_exame = ?, observacoes = ?, atualizado_em = ? WHERE id = ? AND excluido = 0",
+                                (status_ex, obs, agora_iso(), reg_id),
+                            )
+                        else:
+                            cur = conn.execute(
+                                "UPDATE registros SET status_exame = ?, atualizado_em = ? WHERE id = ? AND excluido = 0",
+                                (status_ex, agora_iso(), reg_id),
+                            )
+                        if cur.rowcount == 0:
+                            self._enviar_json({"ok": False, "erro": "Registro não encontrado."}, HTTPStatus.NOT_FOUND)
+                            return
+                        registrar_evento_auditoria(
+                            "STATUS_EXAME_ALTERADO",
+                            registro_id=reg_id,
+                            detalhes=f"Execução -> {status_ex}",
+                            conn=conn,
+                        )
+                        conn.commit()
+                    finally:
+                        conn.close()
+                self._enviar_json({"ok": True, "id": reg_id, "status_exame": status_ex})
                 return
 
             m_reg = re.match(r"^/api/registros/(\d+)$", rota)
@@ -1358,9 +1696,21 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
                             return
                         conn.commit()
                         atualizado = conn.execute(
-                            "SELECT id, numero, data_hora, nome, faa, medico, clinica, exames, incidencias, tecnico FROM registros WHERE id = ?",
+                            """
+                            SELECT id, numero, data_hora, nome, faa, medico, clinica, exames, incidencias, tecnico,
+                                   data_nascimento, sexo, mwl_status, status_exame, observacoes
+                            FROM registros WHERE id = ?
+                            """,
                             (reg_id,),
                         ).fetchone()
+                        registrar_evento_auditoria(
+                            "REGISTRO_EDITADO",
+                            registro_id=reg_id,
+                            operador=tecnico,
+                            detalhes=f"FAA {faa} · Exames: {exames}",
+                            conn=conn,
+                        )
+                        conn.commit()
                     finally:
                         conn.close()
                     garantir_backup_diario()
@@ -1377,7 +1727,7 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
                     conn = abrir_conexao()
                     try:
                         atual = conn.execute(
-                            "SELECT id, tipo, nome, ativo FROM cadastros WHERE id = ?",
+                            "SELECT id, tipo, nome, ativo, codigo FROM cadastros WHERE id = ?",
                             (cad_id,),
                         ).fetchone()
                         if not atual:
@@ -1385,17 +1735,20 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
                             return
                         novo_nome = str(body.get("nome", atual["nome"])).strip().upper()
                         novo_ativo = 1 if body.get("ativo", bool(atual["ativo"])) else 0
+                        novo_codigo = str(body.get("codigo", atual["codigo"] or "")).strip().upper()[:16]
+                        if atual["tipo"] == "exame" and not novo_codigo:
+                            novo_codigo = gerar_codigo_exame_estavel(novo_nome)
                         if not novo_nome:
                             self._enviar_json({"ok": False, "erro": "Nome não pode ficar vazio."}, HTTPStatus.BAD_REQUEST)
                             return
                         conn.execute(
-                            "UPDATE cadastros SET nome = ?, ativo = ? WHERE id = ?",
-                            (novo_nome, novo_ativo, cad_id),
+                            "UPDATE cadastros SET nome = ?, ativo = ?, codigo = ? WHERE id = ?",
+                            (novo_nome, novo_ativo, novo_codigo, cad_id),
                         )
                         conn.commit()
                     finally:
                         conn.close()
-                self._enviar_json({"ok": True, "id": cad_id, "nome": novo_nome, "ativo": bool(novo_ativo)})
+                self._enviar_json({"ok": True, "id": cad_id, "nome": novo_nome, "ativo": bool(novo_ativo), "codigo": novo_codigo})
                 return
 
             self._enviar_json({"ok": False, "erro": "Rota não encontrada."}, HTTPStatus.NOT_FOUND)
@@ -1408,6 +1761,14 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
     def do_DELETE(self):
         rota = urllib.parse.urlsplit(self.path).path
         try:
+            if rota == "/api/admin/identidade/logo":
+                if not self._exigir_admin():
+                    return
+                if LOGO_CUSTOM_PATH.is_file():
+                    LOGO_CUSTOM_PATH.unlink()
+                self._enviar_json({"ok": True, "identidade": ler_identidade()})
+                return
+
             m_reg = re.match(r"^/api/registros/(\d+)$", rota)
             if m_reg:
                 reg_id = int(m_reg.group(1))
@@ -1421,6 +1782,12 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
                         if cur.rowcount == 0:
                             self._enviar_json({"ok": False, "erro": "Registro não encontrado."}, HTTPStatus.NOT_FOUND)
                             return
+                        registrar_evento_auditoria(
+                            "REGISTRO_EXCLUIDO",
+                            registro_id=reg_id,
+                            detalhes="Exclusão lógica na consulta",
+                            conn=conn,
+                        )
                         conn.commit()
                         prox = obter_proximo_numero(conn)
                     finally:

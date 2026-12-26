@@ -535,10 +535,10 @@ function imprimirRelatorio() {
     </head>
     <body>
       <div class="print-header">
-        <img src="${window.location.origin}/img/logo.png" alt="Logo">
+        <img src="${window.location.origin}/api/logo" alt="Logo">
         <div>
-          <h1>UPA 24 H - Eugênio de Melo — Relatório Mensal</h1>
-          <div class="org">Prefeitura de São José dos Campos/SP</div>
+          <h1>${escapeHtml(identidadeAtual?.titulo || 'UPA 24 H - Eugênio de Melo')} — Relatório Mensal</h1>
+          <div class="org">${escapeHtml(identidadeAtual?.subtitulo || '')}</div>
           <div class="sub" style="margin-bottom:0;">Período: <strong>${referencia}</strong> · Gerado em ${escapeHtml(new Date().toLocaleString('pt-BR'))}</div>
         </div>
       </div>

@@ -46,23 +46,30 @@ Mantivemos a arquitetura intencionalmente enxuta para facilitar a manutenção e
 
 ---
 
-## O que o sistema já faz (`v1.1.1`)
+## O que o sistema já faz (`v1.2.0`)
 
-### 1. Registro e Operação Diária
+### 1. Identidade Visual Configurável (White-Label para qualquer Unidade)
+* **Título, Subtítulo e Logotipo personalizáveis** diretamente em **🔐 Admin → 🗄️ Arquivo & Limpeza** (sem editar código).
+* O logotipo enviado (PNG/JPG/WEBP) é **padronizado automaticamente em `256×256px` PNG** e aplicado no cabeçalho, favicon, relatórios impressos/PDF e cabeçalhos das planilhas Excel exportadas — permitindo que qualquer UPA (ex.: *UPA Novo Horizonte*), pronto-socorro ou clínica adapte o sistema em segundos.
+
+### 2. Registro, Livro Digital e Auditoria
 * **Numeração mensal automática:** reinicia em `1` a cada novo mês, seguindo o livro de registro radiológico.
-* **Exames multi-valorados em janela retrátil:** selecione múltiplos exames (ex.: `TÓRAX PA`, `TÓRAX AP`, `ABDOME SIMPLES`, `BACIA`) com filtro rápido e sugestão automática de incidências.
+* **Exames multi-valorados em janela retrátil:** selecione múltiplos exames (ex.: `TÓRAX PA`, `TÓRAX AP`, `ABDOME SIMPLES`, `BACIA`) com filtro rápido, sugestão automática de incidências e **códigos DICOM estáveis** editáveis (`🏷️`).
 * **Técnico em combobox editável:** escolha da lista oficial ou digite livremente em caso de plantonista substituto.
+* **Separação de Status MWL × Status de Execução:** controle independente entre fila Worklist (`⏳ MWL` / `✅ MWL`) e execução do exame (`Não iniciado`, `Em andamento`, `Realizado`, `Cancelado`).
+* **Histórico de Auditoria (`registro_eventos`):** trilha imutável registrando criações, edições, exclusões lógicas e mudanças de status, consultável na aba Admin.
 * **Padronização automática em MAIÚSCULO** no formulário e na API (incluindo acentuação).
 * **Resiliência de dados:** backups automáticos diários em `data/backups/` (retenção de 30 dias), backup manual e download do `.db`.
 
-### 2. Mini-RIS — DICOM Modality Worklist (MWL)
-* Servidor **DICOM MWL** embarcado rodando em paralelo ao servidor web (`127.0.0.1:4006`, AE Title `UPAMWL`).
-* Testado com protocolos **C-ECHO** e **C-FIND (`1.2.840.10008.5.1.4.31`)** para:
-  * **Vieworks VXvue (DR)** — `Setting → DICOM → MWL` (painel *Scheduled* + *Auto Refresh*).
-  * **Agfa CR 15-X / Agfa NX (CR)** — *NX Configuration Tool → DICOM / RIS Worklist*.
-* Modo **Automático** de modalidade (responde `DX` para VXvue e `CR` para Agfa), suporte a `ISO_IR 100` (Latin-1) ou ASCII puro e controle de fila (`⏳ Pendente` / `✅ Realizado`).
+### 3. Mini-RIS — DICOM Modality Worklist (MWL) & Simulador DR/CR
+* Servidor **DICOM MWL** embarcado rodando em paralelo ao servidor web (`127.0.0.1:4006` por padrão ou `0.0.0.0` para rede local, com detecção automática do IP real da máquina).
+* **Perfis independentes CR e DR** identificados por Calling AE Title / IP / Station AE Title:
+  * **Vieworks VXvue (DR)** — `Modality=DX`, `VXVUE`, `DR_VXVUE` (`Setting → DICOM → MWL`).
+  * **Agfa CR 15-X / Agfa NX (CR)** — `Modality=CR`, `AGFA_CR15`, `CR_AGFA15X` (responde `CR` mesmo em consultas sem `Modality`).
+* Sem limite arbitrário de pendentes (testado com **>500 registros**), filtro AND de `ScheduledStationName`, busca parcial `PersonName` (`MARIA^*`), opção de **1 etapa `SPS` por exame** ou agrupado, `OperatorsName` correto para o técnico e **log ao vivo de conexões DICOM** no painel Admin.
+* **Simulador DR/CR incluído (`simulador_dr_cr.py` / `simular-dr-cr.bat`):** valida `C-ECHO`, `C-FIND` (VXvue e Agfa), filtros AND e **20 conexões simultâneas** para teste de persistência.
 
-### 3. Dashboards Gerenciais, Área de Estudo & Relatórios
+### 4. Dashboards Gerenciais, Área de Estudo & Relatórios
 * **KPIs completos:** Atendimentos, **Adultos Atendidos (%)**, **Pediatria Atendida (%)**, Total de Exames, Incidências e Técnicos Ativos.
 * **Dia da Semana (Domingo a Sábado):** tabela e gráfico empilhado comparando **Adulto × Pediatria**.
 * **Rendimento Diário por Técnico:** produtividade dia a dia totalizada até o fechamento do mês.

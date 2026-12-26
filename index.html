@@ -4,17 +4,17 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>UPA 24 H - Eugênio de Melo — Prefeitura de São José dos Campos/SP</title>
-  <link rel="icon" type="image/png" href="img/logo.png">
+  <link id="faviconLink" rel="icon" type="image/png" href="/api/logo">
   <link rel="stylesheet" href="css/style.css">
   <script src="js/chart.umd.min.js"></script>
 </head>
 <body class="tema-dark">
   <div class="container">
     <div class="header">
-      <div class="logo"><img src="img/logo.png" alt="Brasão de São José dos Campos"></div>
+      <div class="logo"><img id="headerLogo" src="/api/logo" alt="Logotipo da Unidade"></div>
       <div class="header-text">
-        <h1>UPA 24 H - Eugênio de Melo</h1>
-        <p>Prefeitura de São José dos Campos/SP · Registro, consulta, dashboard e administração · <strong>v1.1.1</strong></p>
+        <h1 id="headerTitulo">UPA 24 H - Eugênio de Melo</h1>
+        <p><span id="headerSubtitulo">Prefeitura de São José dos Campos/SP</span> · Registro, consulta, dashboard e administração · <strong>v1.2.0</strong></p>
       </div>
     </div>
 
@@ -404,25 +404,19 @@
                   </select>
                 </div>
                 <div class="field">
+                  <label for="mwlHost">Interface de Escuta (Rede)</label>
+                  <select id="mwlHost">
+                    <option value="127.0.0.1">Local apenas (127.0.0.1 — neste PC)</option>
+                    <option value="0.0.0.0">Rede Local (0.0.0.0 — outros PCs/CR/DR)</option>
+                  </select>
+                </div>
+                <div class="field">
                   <label for="mwlAeTitle">AE Title do Mini-RIS</label>
                   <input id="mwlAeTitle" type="text" maxlength="16" value="UPAMWL" required>
                 </div>
                 <div class="field">
                   <label for="mwlPorta">Porta TCP (DICOM)</label>
                   <input id="mwlPorta" type="number" min="1024" max="65535" value="4006" required>
-                </div>
-                <div class="field">
-                  <label for="mwlModalidade">Modalidade</label>
-                  <select id="mwlModalidade">
-                    <option value="AUTO">Automático (DX para VXvue / CR para Agfa)</option>
-                    <option value="DX">DX (DR Vieworks VXvue)</option>
-                    <option value="CR">CR (Agfa CR 15-X / NX)</option>
-                    <option value="DR">DR</option>
-                  </select>
-                </div>
-                <div class="field">
-                  <label for="mwlStationAet">Station AE Title <small class="dica-campo">(opcional)</small></label>
-                  <input id="mwlStationAet" type="text" maxlength="16" placeholder="Ex: VXVUE ou AGFANX">
                 </div>
                 <div class="field">
                   <label for="mwlApenasPendentes">Fila enviada ao DR/CR</label>
@@ -432,22 +426,61 @@
                   </select>
                 </div>
                 <div class="field">
+                  <label for="mwlSpsPorExame">Exames múltiplos na Worklist</label>
+                  <select id="mwlSpsPorExame">
+                    <option value="0">Agrupado (1 etapa com lista de códigos)</option>
+                    <option value="1">Individual (1 etapa SPS por exame)</option>
+                  </select>
+                </div>
+                <div class="field">
                   <label for="mwlRemoverAcentos">Codificação de Caracteres</label>
                   <select id="mwlRemoverAcentos">
                     <option value="0">Latin-1 (ISO_IR 100 — mantém acentos)</option>
                     <option value="1">ASCII puro (remove acentos)</option>
                   </select>
                 </div>
-                <div class="field" style="justify-content:flex-end;">
-                  <button type="submit" class="btn-update-aplicar" style="padding:11px 18px;">💾 Salvar e Aplicar Mini-RIS</button>
+                <div class="field">
+                  <label for="mwlModalidade">Modalidade Fallback</label>
+                  <select id="mwlModalidade">
+                    <option value="AUTO">Automático (usa perfis CR/DR)</option>
+                    <option value="DX">DX</option>
+                    <option value="CR">CR</option>
+                    <option value="DR">DR</option>
+                  </select>
+                </div>
+
+                <!-- Perfil DR: Vieworks VXvue -->
+                <div class="mwl-perfil-card">
+                  <h4>🖥️ Perfil DR — Vieworks VXvue</h4>
+                  <div class="mwl-perfil-campos">
+                    <div class="field"><label for="drCallingAet">Calling AE Title</label><input id="drCallingAet" type="text" maxlength="16" value="VXVUE"></div>
+                    <div class="field"><label for="drStationAet">Station AE Title</label><input id="drStationAet" type="text" maxlength="16" value="VXVUE"></div>
+                    <div class="field"><label for="drStationName">Station Name</label><input id="drStationName" type="text" maxlength="16" value="DR_VXVUE"></div>
+                    <div class="field"><label for="drIpPermitido">IP do DR <small class="dica-campo">(opcional)</small></label><input id="drIpPermitido" type="text" placeholder="Qualquer IP"></div>
+                  </div>
+                </div>
+
+                <!-- Perfil CR: Agfa CR 15-X / NX -->
+                <div class="mwl-perfil-card">
+                  <h4>🖥️ Perfil CR — Agfa CR 15-X / Agfa NX</h4>
+                  <div class="mwl-perfil-campos">
+                    <div class="field"><label for="crCallingAet">Calling AE Title</label><input id="crCallingAet" type="text" maxlength="16" value="AGFA_CR15"></div>
+                    <div class="field"><label for="crStationAet">Station AE Title</label><input id="crStationAet" type="text" maxlength="16" value="AGFA_CR15"></div>
+                    <div class="field"><label for="crStationName">Station Name</label><input id="crStationName" type="text" maxlength="16" value="CR_AGFA15X"></div>
+                    <div class="field"><label for="crIpPermitido">IP do CR <small class="dica-campo">(opcional)</small></label><input id="crIpPermitido" type="text" placeholder="Qualquer IP"></div>
+                  </div>
+                </div>
+
+                <div class="field" style="grid-column:1 / -1;">
+                  <button type="submit" class="btn-update-aplicar" style="padding:11px 18px;">💾 Salvar Perfis e Aplicar Mini-RIS</button>
                 </div>
               </form>
 
               <div class="mwl-guia">
-                <strong>📋 Como configurar no console do equipamento:</strong>
+                <strong>📋 Como configurar no console do equipamento (IP atual desta máquina: <code id="guiaIpReal">127.0.0.1</code>):</strong>
                 <ul>
-                  <li><strong>Vieworks VXvue (DR):</strong> vá em <code>Setting → DICOM → MWL</code>, adicione IP <code>127.0.0.1</code>, Porta <code id="guiaPortaVx">4006</code>, AE Title <code id="guiaAetVx">UPAMWL</code> e ative <em>Auto Refresh</em> no painel <em>Scheduled</em>.</li>
-                  <li><strong>Agfa CR 15-X (Agfa NX):</strong> abra o <em>NX Configuration Tool → DICOM / RIS Worklist</em>, aponte para IP <code>127.0.0.1</code>, Porta <code id="guiaPortaAgfa">4006</code> e AE Title <code id="guiaAetAgfa">UPAMWL</code> (Modalidade <code>CR</code> ou <code>Automático</code>).</li>
+                  <li><strong>Vieworks VXvue (DR):</strong> vá em <code>Setting → DICOM → MWL</code>, use IP <code id="guiaIpVx">127.0.0.1</code>, Porta <code id="guiaPortaVx">4006</code>, Called AE <code id="guiaAetVx">UPAMWL</code> e Calling/Station AE <code id="guiaStationVx">VXVUE</code>.</li>
+                  <li><strong>Agfa CR 15-X (Agfa NX):</strong> abra o <em>NX Configuration Tool → DICOM / RIS Worklist</em>, use IP <code id="guiaIpAgfa">127.0.0.1</code>, Porta <code id="guiaPortaAgfa">4006</code>, Called AE <code id="guiaAetAgfa">UPAMWL</code> e Calling/Station AE <code id="guiaStationAgfa">AGFA_CR15</code>.</li>
                 </ul>
               </div>
 
@@ -465,10 +498,55 @@
 
           <!-- SUB-ABA: ENCERRAR / ARQUIVAR ANO -->
           <div id="subabaEncerrar" class="subaba">
+            <!-- IDENTIDADE DA UNIDADE (WHITE-LABEL) -->
+            <div class="encerrar-box update-box" style="margin-bottom:16px;">
+              <h3>🏥 Identidade da Unidade (Título &amp; Logotipo)</h3>
+              <p class="encerrar-dica">
+                Personalize o título e o logotipo para qualquer UPA, hospital ou clínica. O logotipo enviado é padronizado automaticamente em <strong>256×256px (PNG)</strong> e aplicado no cabeçalho, relatórios impressos e Excel.
+              </p>
+              <div class="identidade-wrap">
+                <div class="identidade-logo-col">
+                  <div class="logo logo-preview-admin"><img id="previewLogoAdmin" src="/api/logo" alt="Prévia do logotipo"></div>
+                  <div class="identidade-logo-btns">
+                    <label class="btn-backup" for="inputLogoUpload" style="cursor:pointer;">🖼️ Trocar Logo</label>
+                    <input id="inputLogoUpload" type="file" accept="image/png,image/jpeg,image/webp" style="display:none;">
+                    <button type="button" id="btnRestaurarLogo" class="btn-backup secundario">↩ Padrão</button>
+                  </div>
+                </div>
+                <form id="formIdentidade" class="identidade-form">
+                  <div class="field">
+                    <label for="identTitulo">Título da Unidade</label>
+                    <input id="identTitulo" type="text" maxlength="80" required placeholder="Ex: UPA 24 H - Novo Horizonte">
+                  </div>
+                  <div class="field">
+                    <label for="identSubtitulo">Subtítulo / Instituição</label>
+                    <input id="identSubtitulo" type="text" maxlength="100" placeholder="Ex: Prefeitura de São José dos Campos/SP">
+                  </div>
+                  <div>
+                    <button type="submit" class="btn-update-aplicar">💾 Salvar Identidade</button>
+                  </div>
+                </form>
+              </div>
+            </div>
+
+            <!-- AUDITORIA DE EVENTOS (ETAPA 3) -->
+            <div class="encerrar-box" style="margin-bottom:16px;">
+              <div class="mwl-topo">
+                <h3>📜 Histórico de Auditoria (Livro Digital)</h3>
+                <button type="button" id="btnAtualizarAuditoria" class="btn-backup secundario">🔄 Atualizar auditoria</button>
+              </div>
+              <p class="encerrar-dica">
+                Registro imutável das criações, edições, exclusões lógicas e alterações de status dos exames (tabela <code>registro_eventos</code>).
+              </p>
+              <ul id="listaAuditoriaEventos" class="mwl-eventos-lista" style="max-height:220px;">
+                <li class="mwl-evento-vazio">Clique em "Atualizar auditoria" para carregar os eventos.</li>
+              </ul>
+            </div>
+
             <div class="encerrar-box update-box">
               <h3>🔄 Atualização do Sistema (GitHub)</h3>
               <p>
-                Versão instalada: <strong id="versaoInstaladaLabel">v1.1.1</strong> ·
+                Versão instalada: <strong id="versaoInstaladaLabel">v1.2.0</strong> ·
                 <span id="statusUpdateLabel" class="update-status">Clique em "Verificar atualização" para consultar o GitHub.</span>
               </p>
               <div id="notasUpdateBox" class="update-notas" style="display:none;"></div>

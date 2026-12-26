@@ -8,6 +8,11 @@
 /* ===== ESTADO GLOBAL (compartilhado com dashboard.js) ===== */
 let conectado = false;
 let registros = [];
+let identidadeAtual = {
+  titulo: 'UPA 24 H - Eugênio de Melo',
+  subtitulo: 'Prefeitura de São José dos Campos/SP',
+  logo_custom: false
+};
 let cadastrosAtivos = { medico: [], clinica: [], exame: [], tecnico: [] };
 let cadastrosTodos = { medico: [], clinica: [], exame: [], tecnico: [] };
 let examesSelecionadosForm = [];
@@ -150,11 +155,40 @@ function atualizarTelaAdmin() {
   }
 }
 
+/* ===== IDENTIDADE VISUAL DINÂMICA ===== */
+function aplicarIdentidade(ident, bustLogo = false) {
+  if (!ident) return;
+  identidadeAtual = { ...identidadeAtual, ...ident };
+  const h1 = document.getElementById('headerTitulo');
+  const sub = document.getElementById('headerSubtitulo');
+  if (h1) h1.textContent = identidadeAtual.titulo;
+  if (sub) sub.textContent = identidadeAtual.subtitulo;
+  document.title = identidadeAtual.subtitulo
+    ? `${identidadeAtual.titulo} — ${identidadeAtual.subtitulo}`
+    : identidadeAtual.titulo;
+
+  const inputTit = document.getElementById('identTitulo');
+  const inputSub = document.getElementById('identSubtitulo');
+  if (inputTit) inputTit.value = identidadeAtual.titulo;
+  if (inputSub) inputSub.value = identidadeAtual.subtitulo;
+
+  if (bustLogo) {
+    const urlLogo = '/api/logo?v=' + Date.now();
+    const imgHeader = document.getElementById('headerLogo');
+    const imgPrev = document.getElementById('previewLogoAdmin');
+    const fav = document.getElementById('faviconLink');
+    if (imgHeader) imgHeader.src = urlLogo;
+    if (imgPrev) imgPrev.src = urlLogo;
+    if (fav) fav.href = urlLogo;
+  }
+}
+
 /* ===== CARREGAMENTO INICIAL ===== */
 async function carregarTudo() {
   try {
-    const [statusData, adminData, cadAtivosData, cadTodosData, regData] = await Promise.all([
+    const [statusData, identData, adminData, cadAtivosData, cadTodosData, regData] = await Promise.all([
       api('/api/status'),
+      api('/api/identidade'),
       api('/api/admin/status'),
       api('/api/cadastros'),
       api('/api/cadastros?todos=1'),
@@ -162,6 +196,7 @@ async function carregarTudo() {
     ]);
 
     setStatusConectado(statusData);
+    aplicarIdentidade(identData.identidade, false);
     adminSenhaPadrao = !!adminData.senha_padrao;
     definirAdminSessao(adminData.autenticado ? adminToken : '', adminData.autenticado);
 
@@ -652,7 +687,13 @@ function render() {
             ${editando
               ? `<button class="btn-salvar" data-acao="salvar">Salvar</button>
                  <button class="btn-cancelar" data-acao="cancelar">Cancelar</button>`
-              : `<button class="${r.mwl_status === 'REALIZADO' ? 'btn-mwl-ok' : 'btn-mwl-pendente'}" data-acao="mwl" data-mwl="${escapeHtml(r.mwl_status || 'PENDENTE')}" title="Status na fila Worklist DICOM (clique para alternar)">${r.mwl_status === 'REALIZADO' ? '✅ MWL' : '⏳ MWL'}</button>
+              : `<select class="sel-status-exame" data-acao="execucao" title="Status de execução do exame">
+                   <option value="NAO_INICIADO"${(r.status_exame || 'NAO_INICIADO') === 'NAO_INICIADO' ? ' selected' : ''}>⬜ Não iniciado</option>
+                   <option value="EM_ANDAMENTO"${r.status_exame === 'EM_ANDAMENTO' ? ' selected' : ''}>🔵 Em andamento</option>
+                   <option value="REALIZADO"${r.status_exame === 'REALIZADO' ? ' selected' : ''}>🟢 Realizado</option>
+                   <option value="CANCELADO"${r.status_exame === 'CANCELADO' ? ' selected' : ''}>🔴 Cancelado</option>
+                 </select>
+                 <button class="${r.mwl_status === 'REALIZADO' ? 'btn-mwl-ok' : 'btn-mwl-pendente'}" data-acao="mwl" data-mwl="${escapeHtml(r.mwl_status || 'PENDENTE')}" title="Status na fila Worklist DICOM (clique para alternar)">${r.mwl_status === 'REALIZADO' ? '✅ MWL' : '⏳ MWL'}</button>
                  <button class="btn-editar" data-acao="editar">Editar</button>
                  <button class="btn-excluir" data-acao="excluir">Excluir</button>`}
           </div>
@@ -694,6 +735,24 @@ corpo.addEventListener('click', async (e) => {
     } catch (err) {
       mostrarMsg('Erro ao alterar status Worklist: ' + err.message, 'erro');
     }
+  }
+});
+
+corpo.addEventListener('change', async (e) => {
+  const sel = e.target.closest('select[data-acao="execucao"]');
+  if (!sel) return;
+  const tr = sel.closest('tr');
+  const id = Number(tr.dataset.id);
+  try {
+    await api('/api/registros/' + id + '/execucao', {
+      method: 'PUT',
+      body: JSON.stringify({ status_exame: sel.value })
+    });
+    const reg = registros.find(r => r.id === id);
+    if (reg) reg.status_exame = sel.value;
+    mostrarMsg('Status de execução atualizado.', 'ok');
+  } catch (err) {
+    mostrarMsg('Erro ao atualizar status de execução: ' + err.message, 'erro');
   }
 });
 
@@ -810,16 +869,25 @@ function renderCadastros() {
       ul.innerHTML = '<li class="cadastro-item inativo"><span>Nenhum item cadastrado</span></li>';
       return;
     }
-    ul.innerHTML = itens.map(item => `
-      <li class="cadastro-item ${item.ativo ? '' : 'inativo'}" data-id="${item.id}" data-nome="${escapeHtml(item.nome)}" data-ativo="${item.ativo ? '1' : '0'}">
-        <span>${escapeHtml(item.nome)}</span>
+    ul.innerHTML = itens.map(item => {
+      const codHtml = (tipo === 'exame' && item.codigo)
+        ? `<span class="cad-codigo-badge" title="Código DICOM estável">${escapeHtml(item.codigo)}</span>`
+        : '';
+      const btnCod = tipo === 'exame'
+        ? `<button type="button" data-acao="codigo" title="Editar código DICOM do exame">🏷️</button>`
+        : '';
+      return `
+      <li class="cadastro-item ${item.ativo ? '' : 'inativo'}" data-id="${item.id}" data-nome="${escapeHtml(item.nome)}" data-codigo="${escapeHtml(item.codigo || '')}" data-ativo="${item.ativo ? '1' : '0'}">
+        <span>${escapeHtml(item.nome)}${codHtml}</span>
         <div class="cadastro-acoes">
+          ${btnCod}
           <button type="button" data-acao="renomear" title="Editar nome">✏️</button>
           <button type="button" data-acao="toggle">${item.ativo ? 'Desativar' : 'Reativar'}</button>
           <button type="button" data-acao="excluir" class="btn-cad-excluir" title="Excluir permanentemente">🗑️</button>
         </div>
       </li>
-    `).join('');
+    `;
+    }).join('');
   });
 }
 
@@ -863,6 +931,22 @@ telaCadastros.addEventListener('click', async (e) => {
       mostrarMsg(ativoAtual ? 'Item desativado.' : 'Item reativado.', 'ok');
     } catch (err) {
       mostrarMsg('Erro ao atualizar cadastro: ' + err.message, 'erro');
+    }
+  } else if (acao === 'codigo') {
+    const codAtual = li.dataset.codigo || '';
+    const novoCod = prompt('Código DICOM estável do exame (máx. 16 caracteres, ex: TORAX_PA):', codAtual);
+    if (novoCod === null) return;
+    const limpo = novoCod.trim().toUpperCase().slice(0, 16);
+    if (!limpo || limpo === codAtual) return;
+    try {
+      await api('/api/cadastros/' + id, {
+        method: 'PUT',
+        body: JSON.stringify({ codigo: limpo })
+      });
+      await recarregarCadastros();
+      mostrarMsg('Código DICOM atualizado para "' + limpo + '".', 'ok');
+    } catch (err) {
+      mostrarMsg('Erro ao atualizar código: ' + err.message, 'erro');
     }
   } else if (acao === 'renomear') {
     const nomeAtual = li.dataset.nome || '';

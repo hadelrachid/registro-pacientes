@@ -33,6 +33,7 @@ document.querySelectorAll('.admin-subabas button').forEach(btn => {
       carregarConfigMwl();
     } else if (alvo === 'encerrar') {
       preencherAnosEncerrar();
+      carregarAuditoria();
     }
   });
 });
@@ -411,10 +412,10 @@ document.getElementById('btnEstudoImprimir')?.addEventListener('click', () => {
     </head>
     <body>
       <div class="print-header">
-        <img src="${window.location.origin}/img/logo.png" alt="Logo">
+        <img src="${window.location.origin}/api/logo" alt="Logo">
         <div>
-          <h1>UPA 24 H - Eugênio de Melo — Relatório Gerencial e Contabilidade</h1>
-          <div class="org">Prefeitura de São José dos Campos/SP</div>
+          <h1>${escapeHtml(identidadeAtual?.titulo || 'UPA 24 H - Eugênio de Melo')} — Relatório Gerencial e Contabilidade</h1>
+          <div class="org">${escapeHtml(identidadeAtual?.subtitulo || '')}</div>
           <div class="sub" style="margin-bottom:0;">
             Período: <strong>${periodo}</strong> · Fonte: <strong>${fonte}</strong>
             ${tec ? ' · Técnico: <strong>' + escapeHtml(tec) + '</strong>' : ''}
@@ -673,15 +674,37 @@ function renderStatusMwl(mwl) {
   }
 
   document.getElementById('mwlAtivo').value = cfg.ativo ? '1' : '0';
+  document.getElementById('mwlHost').value = cfg.host === '0.0.0.0' ? '0.0.0.0' : '127.0.0.1';
   document.getElementById('mwlAeTitle').value = cfg.ae_title || 'UPAMWL';
   document.getElementById('mwlPorta').value = cfg.porta || 4006;
   document.getElementById('mwlModalidade').value = cfg.modalidade || 'AUTO';
-  document.getElementById('mwlStationAet').value = cfg.station_aet || '';
   document.getElementById('mwlApenasPendentes').value = cfg.apenas_pendentes ? '1' : '0';
+  document.getElementById('mwlSpsPorExame').value = cfg.sps_por_exame ? '1' : '0';
   document.getElementById('mwlRemoverAcentos').value = cfg.remover_acentos ? '1' : '0';
 
+  const dr = cfg.perfil_dr || {};
+  const cr = cfg.perfil_cr || {};
+  document.getElementById('drCallingAet').value = dr.calling_aet || 'VXVUE';
+  document.getElementById('drStationAet').value = dr.station_aet || 'VXVUE';
+  document.getElementById('drStationName').value = dr.station_name || 'DR_VXVUE';
+  document.getElementById('drIpPermitido').value = dr.ip_permitido || '';
+
+  document.getElementById('crCallingAet').value = cr.calling_aet || 'AGFA_CR15';
+  document.getElementById('crStationAet').value = cr.station_aet || 'AGFA_CR15';
+  document.getElementById('crStationName').value = cr.station_name || 'CR_AGFA15X';
+  document.getElementById('crIpPermitido').value = cr.ip_permitido || '';
+
+  const ipReal = mwl.ip_local || '127.0.0.1';
+  const ipGuia = cfg.host === '0.0.0.0' ? ipReal : '127.0.0.1';
+  const elIpReal = document.getElementById('guiaIpReal');
+  if (elIpReal) elIpReal.textContent = ipReal;
+  ['guiaIpVx', 'guiaIpAgfa'].forEach(id => { const el = document.getElementById(id); if (el) el.textContent = ipGuia; });
   ['guiaPortaVx', 'guiaPortaAgfa'].forEach(id => { const el = document.getElementById(id); if (el) el.textContent = cfg.porta || 4006; });
   ['guiaAetVx', 'guiaAetAgfa'].forEach(id => { const el = document.getElementById(id); if (el) el.textContent = cfg.ae_title || 'UPAMWL'; });
+  const elStVx = document.getElementById('guiaStationVx');
+  if (elStVx) elStVx.textContent = dr.station_aet || 'VXVUE';
+  const elStAgfa = document.getElementById('guiaStationAgfa');
+  if (elStAgfa) elStAgfa.textContent = cr.station_aet || 'AGFA_CR15';
 
   const ulEv = document.getElementById('mwlEventosLista');
   if (ulEv) {
@@ -711,12 +734,29 @@ document.getElementById('formMwlConfig')?.addEventListener('submit', async (e) =
   e.preventDefault();
   const payload = {
     ativo: document.getElementById('mwlAtivo').value === '1',
+    host: document.getElementById('mwlHost').value,
     ae_title: document.getElementById('mwlAeTitle').value.trim().toUpperCase(),
     porta: Number(document.getElementById('mwlPorta').value),
     modalidade: document.getElementById('mwlModalidade').value,
-    station_aet: document.getElementById('mwlStationAet').value.trim().toUpperCase(),
     apenas_pendentes: document.getElementById('mwlApenasPendentes').value === '1',
-    remover_acentos: document.getElementById('mwlRemoverAcentos').value === '1'
+    sps_por_exame: document.getElementById('mwlSpsPorExame').value === '1',
+    remover_acentos: document.getElementById('mwlRemoverAcentos').value === '1',
+    perfil_dr: {
+      ativo: true,
+      modalidade: 'DX',
+      calling_aet: document.getElementById('drCallingAet').value.trim().toUpperCase(),
+      station_aet: document.getElementById('drStationAet').value.trim().toUpperCase(),
+      station_name: document.getElementById('drStationName').value.trim(),
+      ip_permitido: document.getElementById('drIpPermitido').value.trim()
+    },
+    perfil_cr: {
+      ativo: true,
+      modalidade: 'CR',
+      calling_aet: document.getElementById('crCallingAet').value.trim().toUpperCase(),
+      station_aet: document.getElementById('crStationAet').value.trim().toUpperCase(),
+      station_name: document.getElementById('crStationName').value.trim(),
+      ip_permitido: document.getElementById('crIpPermitido').value.trim()
+    }
   };
   try {
     const res = await api('/api/admin/mwl/config', {
@@ -724,8 +764,118 @@ document.getElementById('formMwlConfig')?.addEventListener('submit', async (e) =
       body: JSON.stringify(payload)
     });
     renderStatusMwl(res.mwl);
-    mostrarMsg('Configuração do Mini-RIS (DICOM Worklist) salva e aplicada!', 'ok');
+    mostrarMsg('Configuração e perfis CR/DR do Mini-RIS salvos e aplicados!', 'ok');
   } catch (err) {
     mostrarMsg('Erro ao salvar Mini-RIS: ' + err.message, 'erro');
   }
 });
+
+/* ===== IDENTIDADE VISUAL (TÍTULO E LOGOTIPO 256x256) ===== */
+document.getElementById('formIdentidade')?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const titulo = document.getElementById('identTitulo').value.trim();
+  const subtitulo = document.getElementById('identSubtitulo').value.trim();
+  if (!titulo) return;
+  try {
+    const res = await api('/api/admin/identidade', {
+      method: 'PUT',
+      body: JSON.stringify({ titulo, subtitulo })
+    });
+    aplicarIdentidade(res.identidade, false);
+    mostrarMsg('Identidade visual da unidade atualizada com sucesso!', 'ok');
+  } catch (err) {
+    mostrarMsg('Erro ao salvar identidade: ' + err.message, 'erro');
+  }
+});
+
+function redimensionarLogoParaPng256(file) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    const url = URL.createObjectURL(file);
+    img.onload = () => {
+      try {
+        const size = 256;
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        ctx.clearRect(0, 0, size, size);
+        const escala = Math.min(size / img.width, size / img.height);
+        const w = img.width * escala;
+        const h = img.height * escala;
+        ctx.drawImage(img, (size - w) / 2, (size - h) / 2, w, h);
+        canvas.toBlob(blob => {
+          URL.revokeObjectURL(url);
+          if (!blob) reject(new Error('Falha ao converter logotipo para PNG.'));
+          else resolve(blob);
+        }, 'image/png');
+      } catch (err) {
+        URL.revokeObjectURL(url);
+        reject(err);
+      }
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error('Não foi possível ler a imagem selecionada.'));
+    };
+    img.src = url;
+  });
+}
+
+document.getElementById('inputLogoUpload')?.addEventListener('change', async (e) => {
+  const file = e.target.files?.[0];
+  e.target.value = '';
+  if (!file) return;
+  try {
+    const pngBlob = await redimensionarLogoParaPng256(file);
+    const buffer = await pngBlob.arrayBuffer();
+    const res = await fetch('/api/admin/identidade/logo', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'image/png',
+        'X-Admin-Token': adminToken || ''
+      },
+      body: buffer
+    });
+    const data = await res.json();
+    if (!res.ok || !data.ok) throw new Error(data.erro || 'Erro ao enviar logotipo.');
+    aplicarIdentidade(data.identidade, true);
+    mostrarMsg('Logotipo atualizado (padronizado em 256×256px PNG)!', 'ok');
+  } catch (err) {
+    mostrarMsg('Erro ao enviar logotipo: ' + err.message, 'erro');
+  }
+});
+
+document.getElementById('btnRestaurarLogo')?.addEventListener('click', async () => {
+  if (!confirm('Restaurar o logotipo padrão?')) return;
+  try {
+    const res = await api('/api/admin/identidade/logo', { method: 'DELETE' });
+    aplicarIdentidade(res.identidade, true);
+    mostrarMsg('Logotipo padrão restaurado.', 'ok');
+  } catch (err) {
+    mostrarMsg('Erro ao restaurar logotipo: ' + err.message, 'erro');
+  }
+});
+
+/* ===== AUDITORIA DE EVENTOS (ETAPA 3) ===== */
+async function carregarAuditoria() {
+  const ul = document.getElementById('listaAuditoriaEventos');
+  if (!ul || !adminAutenticado) return;
+  try {
+    const res = await api('/api/admin/auditoria?limit=80');
+    const evs = res.eventos || [];
+    if (evs.length === 0) {
+      ul.innerHTML = '<li class="mwl-evento-vazio">Nenhum evento de auditoria registrado ainda.</li>';
+      return;
+    }
+    ul.innerHTML = evs.map(ev =>
+      `<li>[${escapeHtml(ev.data_hora)}] <strong>${escapeHtml(ev.acao)}</strong>` +
+      `${ev.registro_id ? ' (ID #' + ev.registro_id + ')' : ''}` +
+      `${ev.operador ? ' · ' + escapeHtml(ev.operador) : ''} — ${escapeHtml(ev.detalhes)}</li>`
+    ).join('');
+  } catch (err) {
+    ul.innerHTML = `<li class="mwl-evento-vazio">Erro ao carregar auditoria: ${escapeHtml(err.message)}</li>`;
+  }
+}
+
+document.getElementById('btnAtualizarAuditoria')?.addEventListener('click', carregarAuditoria);

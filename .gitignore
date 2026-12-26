@@ -3,10 +3,11 @@ python/
 __pycache__/
 *.pyc
 
-# Dados locais de pacientes, backups e arquivos exportados (privacidade / LGPD)
+# Dados locais de pacientes, backups, logo customizada e arquivos exportados (privacidade / LGPD)
 data/*.db
 data/*.db-wal
 data/*.db-shm
+data/logo_custom.png
 data/backups/
 data/arquivos/
 *.xlsx

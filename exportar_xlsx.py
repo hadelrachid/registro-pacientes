@@ -150,6 +150,7 @@ def _construir_sheet_xml(
     congelar_linha: int = 0,
     merges: list = None,
     alturas: dict = None,
+    cabecalho_impressao: str = "UPA 24 H - Eugênio de Melo · Prefeitura de São José dos Campos/SP",
 ) -> str:
     """
     linhas: lista de linhas; cada linha é lista de tuplas (valor, estilo_idx).
@@ -197,7 +198,7 @@ def _construir_sheet_xml(
         '<pageMargins left="0.35" right="0.35" top="0.55" bottom="0.55" header="0.25" footer="0.25"/>'
         f'<pageSetup paperSize="9" orientation="{orientacao}" fitToWidth="1" fitToHeight="0"/>'
         '<headerFooter>'
-        '<oddHeader>&amp;LUPA 24 H - Eugênio de Melo · Prefeitura de São José dos Campos/SP&amp;R&amp;A</oddHeader>'
+        f'<oddHeader>&amp;L{_limpar_xml(cabecalho_impressao)}&amp;R&amp;A</oddHeader>'
         '<oddFooter>&amp;LGerado em &amp;D &amp;T&amp;RPágina &amp;P de &amp;N</oddFooter>'
         '</headerFooter>'
         "</worksheet>"
@@ -507,6 +508,8 @@ def gerar_relatorio_xlsx(
     mes: str = "",
     tecnico: str = "",
     clinica: str = "",
+    titulo: str = "UPA 24 H - Eugênio de Melo",
+    subtitulo: str = "Prefeitura de São José dos Campos/SP",
 ) -> tuple:
     """
     Gera o arquivo .xlsx completo em memória (bytes) formatado para impressão.
@@ -543,9 +546,12 @@ def gerar_relatorio_xlsx(
     referencia = mes or "Todos os meses"
     gerado_em = datetime.datetime.now().strftime("%d/%m/%Y %H:%M:%S")
 
+    cab_texto = f"{titulo} · {subtitulo}" if subtitulo else titulo
+    titulo_planilha = f"{titulo} — {subtitulo}".upper() if subtitulo else titulo.upper()
+
     # 1. Aba Resumo
     linhas_resumo = [
-        [("UPA 24 H - EUGÊNIO DE MELO — PREFEITURA DE SÃO JOSÉ DOS CAMPOS/SP", 1), ("", 1)],
+        [(titulo_planilha, 1), ("", 1)],
         [("Período de referência", 2), (referencia, 3)],
         [("Filtro Técnico", 2), (tecnico or "Todos", 3)],
         [("Filtro Clínica", 2), (clinica or "Todas", 3)],
@@ -563,6 +569,7 @@ def gerar_relatorio_xlsx(
         orientacao="portrait",
         merges=["A1:B1"],
         alturas={1: 30, 7: 24, 8: 21, 9: 21, 10: 21, 11: 21},
+        cabecalho_impressao=cab_texto,
     )
 
     abas = [
@@ -675,7 +682,12 @@ def gerar_relatorio_xlsx(
     return buf.getvalue(), nome_arquivo
 
 
-def gerar_pacote_anual_zip(registros: list, ano: str) -> tuple:
+def gerar_pacote_anual_zip(
+    registros: list,
+    ano: str,
+    titulo: str = "UPA 24 H - Eugênio de Melo",
+    subtitulo: str = "Prefeitura de São José dos Campos/SP",
+) -> tuple:
     """
     Gera um arquivo .zip contendo:
       - 00_Resumo_Anual_<ano>.xlsx (consolidado do ano + abas mensais)
@@ -695,7 +707,7 @@ def gerar_pacote_anual_zip(registros: list, ano: str) -> tuple:
     buf_zip = io.BytesIO()
     with zipfile.ZipFile(buf_zip, "w", zipfile.ZIP_DEFLATED) as zf:
         # 1. Consolidado anual
-        anual_bytes, _ = gerar_relatorio_xlsx(regs_ano, mes="")
+        anual_bytes, _ = gerar_relatorio_xlsx(regs_ano, mes="", titulo=titulo, subtitulo=subtitulo)
         zf.writestr(f"00_Resumo_Anual_{ano}.xlsx", anual_bytes)
 
         # 2. Um arquivo Excel formatado para cada mês com registros
@@ -704,7 +716,7 @@ def gerar_pacote_anual_zip(registros: list, ano: str) -> tuple:
                 nome_mes = NOMES_MESES[int(mm) - 1]
             except (ValueError, IndexError):
                 nome_mes = mm
-            mes_bytes, _ = gerar_relatorio_xlsx(por_mes[mm], mes=f"{mm}/{ano}")
+            mes_bytes, _ = gerar_relatorio_xlsx(por_mes[mm], mes=f"{mm}/{ano}", titulo=titulo, subtitulo=subtitulo)
             zf.writestr(f"{mm}_{nome_mes}_{ano}.xlsx", mes_bytes)
 
     return buf_zip.getvalue(), f"Relatorios_Anual_{ano}.zip"
