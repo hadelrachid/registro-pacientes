@@ -1,0 +1,381 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Simulador de Console DR (VXvue) &amp; CR (Agfa CR 15-X)</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; padding: 20px; background: #0a1220; color: #e6edf3;
+      font-family: 'Segoe UI', Roboto, Arial, sans-serif;
+    }
+    .wrap {
+      max-width: 1280px; margin: 0 auto; background: #132036;
+      border: 2px solid #2f81f7; border-radius: 14px; overflow: hidden;
+      box-shadow: 0 12px 36px rgba(0,0,0,.55);
+    }
+    .top {
+      background: linear-gradient(135deg, #162640, #0d1729);
+      padding: 18px 24px; border-bottom: 1px solid #2a3b57;
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
+    }
+    .top h1 { margin: 0; font-size: 19px; color: #fff; }
+    .top p { margin: 3px 0 0; font-size: 12px; color: #93a4bd; }
+    .badge {
+      padding: 6px 12px; border-radius: 999px; font-size: 12px; font-weight: 700;
+      border: 1.5px solid #2a3b57; background: #0f1a2b; color: #93a4bd;
+    }
+    .badge.ok { border-color: #3fb950; background: #12261e; color: #4ade80; }
+    .badge.err { border-color: #f85149; background: #3a1618; color: #f87171; }
+    .bar {
+      padding: 14px 24px; background: #0f1a2b; border-bottom: 1px solid #2a3b57;
+      display: grid; grid-template-columns: 1.3fr 1fr .7fr .9fr .9fr auto auto; gap: 10px; align-items: end;
+    }
+    label { display: block; font-size: 11px; color: #93a4bd; margin-bottom: 4px; text-transform: uppercase; }
+    input, select {
+      width: 100%; padding: 8px 10px; border-radius: 7px; border: 1px solid #2a3b57;
+      background: #16233a; color: #e6edf3; font-size: 13px;
+    }
+    button {
+      padding: 9px 14px; border-radius: 8px; border: none; font-weight: 700; font-size: 13px;
+      cursor: pointer; transition: opacity .15s;
+    }
+    button:hover { opacity: .9; }
+    .btn-primary { background: #2f81f7; color: #fff; }
+    .btn-gold { background: #c9a227; color: #111; }
+    .btn-green { background: #2ea043; color: #fff; }
+    .btn-ghost { background: transparent; border: 1px solid #2a3b57; color: #e6edf3; }
+    .main {
+      display: grid; grid-template-columns: 1.4fr 1fr; gap: 18px; padding: 20px 24px;
+    }
+    .panel {
+      background: #0f1a2b; border: 1px solid #2a3b57; border-radius: 10px; padding: 16px;
+      display: flex; flex-direction: column; gap: 12px;
+    }
+    .panel h2 { margin: 0; font-size: 15px; color: #e4be4a; display: flex; justify-content: space-between; align-items: center; }
+    .busca-row { display: flex; gap: 8px; }
+    .table-wrap { overflow-x: auto; max-height: 440px; overflow-y: auto; border: 1px solid #2a3b57; border-radius: 8px; }
+    table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+    th { background: #1c2c47; padding: 9px 8px; text-align: left; position: sticky; top: 0; }
+    td { padding: 8px; border-bottom: 1px solid #22324d; }
+    tbody tr { cursor: pointer; }
+    tbody tr:hover { background: #1f3354; }
+    tbody tr.sel { background: #26416b; outline: 1px solid #e4be4a; }
+    .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .form-grid .full { grid-column: 1 / -1; }
+    .proto-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+    .pill {
+      padding: 5px 10px; border-radius: 999px; font-size: 12px; font-weight: 600;
+      background: #1b3052; border: 1px solid #c9a227; color: #f3d678;
+    }
+    .status-msg {
+      padding: 10px 12px; border-radius: 8px; font-size: 12.5px;
+      background: #16233a; border: 1px solid #2a3b57; color: #93a4bd;
+    }
+    .status-msg.ok { border-color: #3fb950; color: #4ade80; background: #12261e; }
+    .status-msg.err { border-color: #f85149; color: #f87171; background: #3a1618; }
+    @media (max-width: 960px) {
+      .bar { grid-template-columns: 1fr 1fr; }
+      .main { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="top">
+      <div>
+        <h1>🖥️ Simulador de Console DR (Vieworks VXvue) &amp; CR (Agfa CR 15-X)</h1>
+        <p>Cliente DICOM Worklist real (C-ECHO + C-FIND) · Escuta C-ECHO local na porta <strong id="lblDicomListen">11112</strong> para o Diagnóstico do Admin</p>
+      </div>
+      <span id="badgeConn" class="badge">⚪ Aguardando consulta Worklist</span>
+    </div>
+
+    <div class="bar">
+      <div>
+        <label for="perfilConsole">Equipamento Simulado</label>
+        <select id="perfilConsole">
+          <option value="VXVUE|DX">Vieworks VXvue (DR — Modality DX)</option>
+          <option value="AGFA_CR15|CR">Agfa CR 15-X / Agfa NX (Modality CR)</option>
+          <option value="AGFA_CR15|">Agfa CR 15-X (consulta SEM Modality)</option>
+        </select>
+      </div>
+      <div>
+        <label for="mwlHost">IP do Mini-RIS</label>
+        <input id="mwlHost" value="127.0.0.1">
+      </div>
+      <div>
+        <label for="mwlPorta">Porta</label>
+        <input id="mwlPorta" type="number" value="4006">
+      </div>
+      <div>
+        <label for="calledAet">Called AE (RIS)</label>
+        <input id="calledAet" value="UPAMWL">
+      </div>
+      <div>
+        <label for="autoRefresh">Auto-Refresh</label>
+        <select id="autoRefresh">
+          <option value="0">Desligado</option>
+          <option value="10">A cada 10s</option>
+          <option value="30">A cada 30s</option>
+        </select>
+      </div>
+      <button id="btnConsultar" class="btn-primary" type="button">🔄 Consultar Worklist</button>
+      <button id="btnEstresse" class="btn-gold" type="button" title="Dispara 20 consultas simultâneas DR + CR">⚡ Estresse (20x)</button>
+    </div>
+
+    <div class="main">
+      <!-- ESQUERDA: WORKLIST (SCHEDULED) -->
+      <div class="panel">
+        <h2>
+          <span>📋 Scheduled — Worklist DICOM</span>
+          <small id="lblTotal" style="font-size:12px;color:#93a4bd;">0 paciente(s)</small>
+        </h2>
+        <div class="busca-row">
+          <input id="filtroNome" placeholder="Filtro DICOM PatientName (ex: MARIA^*)">
+          <input id="filtroPid" placeholder="PatientID / FAA" style="max-width:170px;">
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>ID (FAA)</th><th>Paciente</th><th>Accession</th><th>Mod.</th><th>Exames</th>
+              </tr>
+            </thead>
+            <tbody id="tbodyWorklist">
+              <tr><td colspan="5" style="text-align:center;color:#93a4bd;padding:24px;">Clique em <strong>Consultar Worklist</strong> para puxar pacientes do Mini-RIS.</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div id="statusBox" class="status-msg">Pronto para consultar o Mini-RIS via protocolo DICOM C-FIND.</div>
+      </div>
+
+      <!-- DIREITA: JANELA DE REGISTRO DO ESTUDO (PREENCHIDA AUTOMATICAMENTE) -->
+      <div class="panel">
+        <h2>
+          <span>🩻 Janela de Registro / Exposição</span>
+          <span id="lblModSel" class="badge" style="padding:3px 9px;font-size:11px;">—</span>
+        </h2>
+        <div class="form-grid">
+          <div class="full">
+            <label>Patient Name (0010,0010)</label>
+            <input id="fNome" readonly placeholder="Clique em um paciente na Worklist...">
+          </div>
+          <div>
+            <label>Patient ID / FAA (0010,0020)</label>
+            <input id="fPid" readonly>
+          </div>
+          <div>
+            <label>Accession Number (0008,0050)</label>
+            <input id="fAcc" readonly>
+          </div>
+          <div>
+            <label>Birth Date (0010,0030)</label>
+            <input id="fNasc" readonly>
+          </div>
+          <div>
+            <label>Sex (0010,0040)</label>
+            <input id="fSexo" readonly>
+          </div>
+          <div>
+            <label>Referring Physician (0008,0090)</label>
+            <input id="fMedico" readonly>
+          </div>
+          <div>
+            <label>Operator / Técnico (0008,1070)</label>
+            <input id="fOperador" readonly>
+          </div>
+          <div>
+            <label>Clínica / Comments (0010,4000)</label>
+            <input id="fClinica" readonly>
+          </div>
+          <div>
+            <label>Station AET / Status SPS</label>
+            <input id="fStation" readonly>
+          </div>
+          <div class="full">
+            <label>StudyInstanceUID (0020,000D)</label>
+            <input id="fUid" readonly style="font-family:Consolas,monospace;font-size:11px;">
+          </div>
+          <div class="full">
+            <label>Protocolos / Exames recebidos (ScheduledProtocolCodeSequence)</label>
+            <div id="fProtocolos" class="proto-pills">
+              <span style="font-size:12px;color:#93a4bd;">Nenhum estudo selecionado</span>
+            </div>
+          </div>
+        </div>
+        <div style="display:flex;gap:8px;margin-top:4px;">
+          <button id="btnSimularDisparo" class="btn-green" type="button" style="flex:1;" disabled>▶ Simular Início de Exposição (Start Study)</button>
+          <button id="btnLimparSel" class="btn-ghost" type="button">Limpar</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let listaAtual = [];
+    let selecionadoIdx = -1;
+    let timerAuto = null;
+
+    function esc(v) {
+      return String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    }
+
+    function getParams() {
+      const [calling_aet, modalidade] = document.getElementById('perfilConsole').value.split('|');
+      return {
+        host: document.getElementById('mwlHost').value.trim(),
+        porta: Number(document.getElementById('mwlPorta').value),
+        called_aet: document.getElementById('calledAet').value.trim(),
+        calling_aet,
+        modalidade,
+        nome: document.getElementById('filtroNome').value.trim(),
+        pid: document.getElementById('filtroPid').value.trim()
+      };
+    }
+
+    function setStatus(txt, tipo = '') {
+      const box = document.getElementById('statusBox');
+      box.className = 'status-msg ' + tipo;
+      box.textContent = txt;
+    }
+
+    async function consultarWorklist() {
+      const badge = document.getElementById('badgeConn');
+      const params = getParams();
+      badge.className = 'badge';
+      badge.textContent = '⏳ Consultando C-FIND...';
+
+      try {
+        const res = await fetch('/api/sim/worklist', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify(params)
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) throw new Error(data.erro || 'Falha DICOM');
+
+        listaAtual = data.itens || [];
+        badge.className = 'badge ok';
+        badge.textContent = `🟢 Conectado (${params.calling_aet} · ${data.ms} ms)`;
+        document.getElementById('lblTotal').textContent = `${listaAtual.length} paciente(s)`;
+        setStatus(`C-ECHO + C-FIND OK em ${data.ms} ms — ${listaAtual.length} paciente(s) recebidos do Mini-RIS.`, 'ok');
+        renderTabela();
+      } catch (err) {
+        listaAtual = [];
+        badge.className = 'badge err';
+        badge.textContent = '🔴 Sem conexão com Mini-RIS';
+        setStatus('Erro de conexão DICOM: ' + err.message, 'err');
+        renderTabela();
+      }
+    }
+
+    function renderTabela() {
+      const tb = document.getElementById('tbodyWorklist');
+      if (listaAtual.length === 0) {
+        tb.innerHTML = '<tr><td colspan="5" style="text-align:center;color:#93a4bd;padding:24px;">Nenhum paciente encontrado na Worklist.</td></tr>';
+        return;
+      }
+      tb.innerHTML = listaAtual.map((item, idx) => `
+        <tr data-idx="${idx}" class="${idx === selecionadoIdx ? 'sel' : ''}">
+          <td><strong>${esc(item.patient_id)}</strong></td>
+          <td>${esc(item.patient_name)}</td>
+          <td>${esc(item.accession)}</td>
+          <td>${esc(item.modality)}</td>
+          <td>${esc(item.description)}</td>
+        </tr>
+      `).join('');
+    }
+
+    function preencherJanelaRegistro(item) {
+      document.getElementById('fNome').value = item.patient_name;
+      document.getElementById('fPid').value = item.patient_id;
+      document.getElementById('fAcc').value = item.accession;
+      document.getElementById('fNasc').value = item.birth_date || '(não informada)';
+      document.getElementById('fSexo').value = item.sex || '(não informado)';
+      document.getElementById('fMedico').value = item.referring_physician;
+      document.getElementById('fOperador').value = item.operator;
+      document.getElementById('fClinica').value = item.comments;
+      document.getElementById('fStation').value = `${item.station_aet} (${item.station_name}) · ${item.sps_status}`;
+      document.getElementById('fUid').value = item.study_uid;
+      document.getElementById('lblModSel').textContent = `${item.modality} · ${item.sps_count} SPS`;
+      document.getElementById('lblModSel').className = 'badge ok';
+      document.getElementById('btnSimularDisparo').disabled = false;
+
+      const pills = (item.protocol_codes || []).map(c =>
+        `<span class="pill">${esc(c.meaning)} <small style="opacity:.75;">[${esc(c.code)}]</small></span>`
+      ).join('');
+      document.getElementById('fProtocolos').innerHTML = pills || `<span class="pill">${esc(item.description)}</span>`;
+    }
+
+    document.getElementById('tbodyWorklist').addEventListener('click', (e) => {
+      const tr = e.target.closest('tr[data-idx]');
+      if (!tr) return;
+      selecionadoIdx = Number(tr.dataset.idx);
+      const item = listaAtual[selecionadoIdx];
+      if (item) {
+        preencherJanelaRegistro(item);
+        renderTabela();
+      }
+    });
+
+    document.getElementById('btnSimularDisparo').addEventListener('click', () => {
+      if (selecionadoIdx < 0 || !listaAtual[selecionadoIdx]) return;
+      const item = listaAtual[selecionadoIdx];
+      setStatus(`✅ Exposição simulada iniciada para ${item.patient_name} (FAA ${item.patient_id} · ${item.modality} · ${item.description})!`, 'ok');
+    });
+
+    document.getElementById('btnLimparSel').addEventListener('click', () => {
+      selecionadoIdx = -1;
+      ['fNome','fPid','fAcc','fNasc','fSexo','fMedico','fOperador','fClinica','fStation','fUid'].forEach(id => {
+        document.getElementById(id).value = '';
+      });
+      document.getElementById('fProtocolos').innerHTML = '<span style="font-size:12px;color:#93a4bd;">Nenhum estudo selecionado</span>';
+      document.getElementById('lblModSel').textContent = '—';
+      document.getElementById('lblModSel').className = 'badge';
+      document.getElementById('btnSimularDisparo').disabled = true;
+      renderTabela();
+    });
+
+    document.getElementById('btnConsultar').addEventListener('click', consultarWorklist);
+    document.getElementById('perfilConsole').addEventListener('change', consultarWorklist);
+
+    document.getElementById('btnEstresse').addEventListener('click', async () => {
+      const btn = document.getElementById('btnEstresse');
+      btn.disabled = true;
+      btn.textContent = '⏳ Testando...';
+      setStatus('Disparando 20 consultas simultâneas (DR VXvue + CR Agfa)...');
+      try {
+        const params = getParams();
+        const res = await fetch('/api/sim/estresse', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({ host: params.host, porta: params.porta, called_aet: params.called_aet, n: 20 })
+        });
+        const d = await res.json();
+        setStatus(
+          `Estresse concluído: ${d.sucesso}/${d.total} sucesso · Média ${d.media_ms} ms · Pico ${d.pico_ms} ms · Total ${d.duracao_ms} ms` +
+          (d.primeiro_erro ? ' · Erro: ' + d.primeiro_erro : ''),
+          d.ok ? 'ok' : 'err'
+        );
+      } catch (err) {
+        setStatus('Erro no teste de estresse: ' + err.message, 'err');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '⚡ Estresse (20x)';
+      }
+    });
+
+    document.getElementById('autoRefresh').addEventListener('change', (e) => {
+      if (timerAuto) { clearInterval(timerAuto); timerAuto = null; }
+      const seg = Number(e.target.value);
+      if (seg > 0) timerAuto = setInterval(consultarWorklist, seg * 1000);
+    });
+
+    fetch('/api/sim/info').then(r => r.json()).then(d => {
+      if (d.dicom_listen_port) document.getElementById('lblDicomListen').textContent = d.dicom_listen_port;
+    }).catch(() => {});
+    consultarWorklist();
+  </script>
+</body>
+</html>

@@ -324,6 +324,19 @@ class TestSistemaRadiologia(unittest.TestCase):
         todos_cr = _query("AGFA_CR15", mod="CR")
         self.assertGreaterEqual(len(todos_cr), 521, "Limite arbitrário descartou registros pendentes!")
 
+        # 6f) Diagnóstico de conexão (local verde + porta fechada vermelho + livro digital sempre ativo)
+        st, _, raw = self._req(
+            "/api/admin/mwl/diagnosticar",
+            "POST",
+            {"host_alvo": "127.0.0.1", "porta_alvo": _porta_livre(), "ae_alvo": "VXVUE"},
+            token=token,
+        )
+        self.assertEqual(st, 200)
+        diag = json.loads(raw.decode("utf-8"))
+        self.assertTrue(diag["livro_digital_ok"])
+        self.assertEqual(diag["resultados"][0]["cor"], "verde")
+        self.assertEqual(diag["resultados"][1]["cor"], "vermelho")
+
     # 7. Identidade Visual (White-label), Status de Execução, Auditoria e Limpeza de Emergência
     def test_07_identidade_auditoria_e_limpar_mes(self):
         token = self._login_admin()

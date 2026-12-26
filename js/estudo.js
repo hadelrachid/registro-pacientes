@@ -721,6 +721,62 @@ function renderStatusMwl(mwl) {
 
 document.getElementById('btnAtualizarLogMwl')?.addEventListener('click', carregarConfigMwl);
 
+document.getElementById('btnDiagnosticarMwl')?.addEventListener('click', async () => {
+  const btn = document.getElementById('btnDiagnosticarMwl');
+  const badge = document.getElementById('badgeDiagGeral');
+  const lista = document.getElementById('mwlDiagResultados');
+  const hostAlvo = document.getElementById('diagHostAlvo')?.value.trim() || '';
+  const portaAlvo = document.getElementById('diagPortaAlvo')?.value.trim() || '';
+  const aeAlvo = document.getElementById('diagAeAlvo')?.value.trim().toUpperCase() || '';
+
+  btn.disabled = true;
+  btn.textContent = '⏳ Testando...';
+  badge.className = 'badge-diag amarelo';
+  badge.textContent = '🟡 Testando conexão...';
+  lista.innerHTML = '';
+
+  try {
+    const res = await api('/api/admin/mwl/diagnosticar', {
+      method: 'POST',
+      body: JSON.stringify({
+        host_alvo: hostAlvo,
+        porta_alvo: portaAlvo ? Number(portaAlvo) : null,
+        ae_alvo: aeAlvo
+      })
+    });
+
+    const temVermelho = (res.resultados || []).some(r => r.cor === 'vermelho');
+    if (!temVermelho) {
+      badge.className = 'badge-diag verde';
+      badge.textContent = '🟢 Conexão OK';
+    } else {
+      badge.className = 'badge-diag vermelho';
+      badge.textContent = '🔴 Falha detectada (Livro Digital ativo)';
+    }
+
+    const icones = { verde: '🟢', amarelo: '🟡', vermelho: '🔴' };
+    lista.innerHTML = (res.resultados || []).map(r => `
+      <li class="mwl-diag-item ${escapeHtml(r.cor)}">
+        <strong>${icones[r.cor] || '⚪'} ${escapeHtml(r.alvo)}</strong>
+        <span>${escapeHtml(r.diagnostico)}</span>
+      </li>
+    `).join('') + `
+      <li class="mwl-diag-item verde">
+        <strong>📘 Livro Digital (SQLite)</strong>
+        <span>${escapeHtml(res.aviso_livro)}</span>
+      </li>
+    `;
+    carregarConfigMwl();
+  } catch (err) {
+    badge.className = 'badge-diag vermelho';
+    badge.textContent = '🔴 Erro no teste';
+    lista.innerHTML = `<li class="mwl-diag-item vermelho"><strong>🔴 Erro</strong><span>${escapeHtml(err.message)}</span></li>`;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '🩺 Testar Conexão';
+  }
+});
+
 async function carregarConfigMwl() {
   try {
     const res = await api('/api/admin/mwl/config');

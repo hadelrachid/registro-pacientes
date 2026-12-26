@@ -16,10 +16,12 @@ import mimetypes
 import os
 import re
 import secrets
+import socket
 import sqlite3
 import sys
 import tempfile
 import threading
+import time
 import unicodedata
 import urllib.parse
 import urllib.request
@@ -1223,6 +1225,186 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
                     )
                     return
                 self._enviar_json({"ok": True, "arquivo": nome_arq, "total": len(regs), "registros": regs})
+                return
+
+            if rota == "/api/admin/mwl/diagnosticar":
+                if not self._exigir_admin():
+                    return
+                body = self._ler_json()
+                st_mwl = MINI_RIS.status()
+                cfg = st_mwl["config"]
+                porta_local = int(cfg.get("porta") or 4006)
+                ae_local = str(cfg.get("ae_title") or "UPAMWL")
+
+                resultados = []
+
+                # 1. Auto-teste do próprio servidor Mini-RIS (C-ECHO local)
+                if not st_mwl["rodando"]:
+                    resultados.append({
+                        "alvo": f"Mini-RIS Local (127.0.0.1:{porta_local})",
+                        "cor": "vermelho",
+                        "ok": False,
+                        "ms": 0,
+                        "diagnostico": st_mwl["erro"] or "Serviço Mini-RIS está desativado. Ative acima para responder ao DR/CR.",
+                    })
+                else:
+                    t0 = time.perf_counter()
+                    try:
+                        from pynetdicom import AE as _AE
+                        from pynetdicom.sop_class import Verification as _Ver
+                        ae_cli = _AE(ae_title="DIAG_MINIRIS")
+                        ae_cli.acse_timeout = 4
+                        ae_cli.dimse_timeout = 4
+                        ae_cli.network_timeout = 4
+                        ae_cli.add_requested_context(_Ver)
+                        assoc = ae_cli.associate("127.0.0.1", porta_local, ae_title=ae_local)
+                        if assoc.is_established:
+                            ec = assoc.send_c_echo()
+                            assoc.release()
+                            ms = round((time.perf_counter() - t0) * 1000, 1)
+                            if ec and ec.Status == 0x0000:
+                                resultados.append({
+                                    "alvo": f"Mini-RIS Local (127.0.0.1:{porta_local} · {ae_local})",
+                                    "cor": "verde",
+                                    "ok": True,
+                                    "ms": ms,
+                                    "diagnostico": f"C-ECHO aprovado em {ms} ms! Servidor Worklist pronto para receber consultas do DR e CR.",
+                                })
+                            else:
+                                resultados.append({
+                                    "alvo": f"Mini-RIS Local (127.0.0.1:{porta_local})",
+                                    "cor": "vermelho",
+                                    "ok": False,
+                                    "ms": ms,
+                                    "diagnostico": f"Conexão aberta, mas C-ECHO retornou erro ({ec}).",
+                                })
+                        else:
+                            resultados.append({
+                                "alvo": f"Mini-RIS Local (127.0.0.1:{porta_local})",
+                                "cor": "vermelho",
+                                "ok": False,
+                                "ms": round((time.perf_counter() - t0) * 1000, 1),
+                                "diagnostico": "Não foi possível estabelecer associação DICOM na porta local (verifique se outra aplicação ocupa a porta).",
+                            })
+                    except Exception as exc:
+                        resultados.append({
+                            "alvo": f"Mini-RIS Local (127.0.0.1:{porta_local})",
+                            "cor": "vermelho",
+                            "ok": False,
+                            "ms": 0,
+                            "diagnostico": f"Falha no auto-teste DICOM: {exc}",
+                        })
+
+                # 2. Teste de destino remoto opcional (IP/Porta/AE informados ou IPs dos perfis DR/CR)
+                host_alvo = str(body.get("host_alvo") or "").strip()
+                porta_alvo_raw = body.get("porta_alvo")
+                ae_alvo = str(body.get("ae_alvo") or "").strip().upper()
+
+                alvos_remotos = []
+                if host_alvo:
+                    try:
+                        p_alvo = int(porta_alvo_raw or 104)
+                    except (ValueError, TypeError):
+                        p_alvo = 104
+                    alvos_remotos.append(("Destino Testado", host_alvo, p_alvo, ae_alvo or "CONSOLE"))
+                else:
+                    for nome_p, chave_p in (("DR (Vieworks VXvue)", "perfil_dr"), ("CR (Agfa CR 15-X)", "perfil_cr")):
+                        p_cfg = cfg.get(chave_p) or {}
+                        ip_p = str(p_cfg.get("ip_permitido") or "").strip()
+                        if ip_p:
+                            alvos_remotos.append((nome_p, ip_p, 104, p_cfg.get("station_aet") or "CONSOLE"))
+
+                if not alvos_remotos:
+                    resultados.append({
+                        "alvo": "Equipamento DR / CR remoto",
+                        "cor": "amarelo",
+                        "ok": True,
+                        "ms": 0,
+                        "diagnostico": "Nenhum IP remoto informado (modo local no mesmo PC). Se quiser testar um IP específico na rede, preencha o campo IP acima.",
+                    })
+                else:
+                    for nome_a, ip_a, porta_a, aet_a in alvos_remotos:
+                        t0 = time.perf_counter()
+                        try:
+                            with socket.create_connection((ip_a, porta_a), timeout=2.5):
+                                pass
+                            tcp_ms = round((time.perf_counter() - t0) * 1000, 1)
+                            # Tenta C-ECHO DICOM no destino
+                            echo_ok = False
+                            try:
+                                from pynetdicom import AE as _AE
+                                from pynetdicom.sop_class import Verification as _Ver
+                                ae_r = _AE(ae_title=ae_local)
+                                ae_r.acse_timeout = 3
+                                ae_r.dimse_timeout = 3
+                                ae_r.network_timeout = 3
+                                ae_r.add_requested_context(_Ver)
+                                assoc_r = ae_r.associate(ip_a, porta_a, ae_title=aet_a)
+                                if assoc_r.is_established:
+                                    ec_r = assoc_r.send_c_echo()
+                                    assoc_r.release()
+                                    echo_ok = bool(ec_r and ec_r.Status == 0x0000)
+                            except Exception:
+                                echo_ok = False
+
+                            ms_tot = round((time.perf_counter() - t0) * 1000, 1)
+                            if echo_ok:
+                                resultados.append({
+                                    "alvo": f"{nome_a} ({ip_a}:{porta_a} · {aet_a})",
+                                    "cor": "verde",
+                                    "ok": True,
+                                    "ms": ms_tot,
+                                    "diagnostico": f"Conexão TCP + DICOM C-ECHO OK em {ms_tot} ms!",
+                                })
+                            else:
+                                resultados.append({
+                                    "alvo": f"{nome_a} ({ip_a}:{porta_a})",
+                                    "cor": "amarelo",
+                                    "ok": True,
+                                    "ms": tcp_ms,
+                                    "diagnostico": f"Porta TCP {porta_a} acessível ({tcp_ms} ms), mas não respondeu C-ECHO (verifique AE Title '{aet_a}' ou se a porta é apenas de saída).",
+                                })
+                        except socket.timeout:
+                            resultados.append({
+                                "alvo": f"{nome_a} ({ip_a}:{porta_a})",
+                                "cor": "vermelho",
+                                "ok": False,
+                                "ms": round((time.perf_counter() - t0) * 1000, 1),
+                                "diagnostico": "Sem resposta (timeout): verifique se o equipamento está ligado, na mesma rede ou se o Firewall está bloqueando a porta.",
+                            })
+                        except ConnectionRefusedError:
+                            resultados.append({
+                                "alvo": f"{nome_a} ({ip_a}:{porta_a})",
+                                "cor": "vermelho",
+                                "ok": False,
+                                "ms": round((time.perf_counter() - t0) * 1000, 1),
+                                "diagnostico": f"Conexão recusada por {ip_a}: o computador respondeu na rede, mas a porta {porta_a} está fechada ou o software do DR/CR não está escutando nela.",
+                            })
+                        except socket.gaierror:
+                            resultados.append({
+                                "alvo": f"{nome_a} ({ip_a}:{porta_a})",
+                                "cor": "vermelho",
+                                "ok": False,
+                                "ms": 0,
+                                "diagnostico": f"Endereço '{ip_a}' inválido ou não resolvido na rede.",
+                            })
+                        except OSError as exc:
+                            resultados.append({
+                                "alvo": f"{nome_a} ({ip_a}:{porta_a})",
+                                "cor": "vermelho",
+                                "ok": False,
+                                "ms": 0,
+                                "diagnostico": f"Falha de rede ao alcançar {ip_a}:{porta_a} ({exc}).",
+                            })
+
+                geral_ok = all(r["cor"] != "vermelho" for r in resultados)
+                self._enviar_json({
+                    "ok": True,
+                    "geral_ok": geral_ok,
+                    "livro_digital_ok": True,
+                    "aviso_livro": "O Livro Digital (SQLite) funciona de forma independente — você pode registrar pacientes normalmente mesmo sem conexão com o DR/CR.",
+                    "resultados": resultados,
+                })
                 return
 
             if rota == "/api/admin/identidade/logo":

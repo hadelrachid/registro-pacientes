@@ -484,6 +484,24 @@
                 </ul>
               </div>
 
+              <div class="mwl-diag-box">
+                <div class="mwl-topo">
+                  <strong>🩺 Diagnóstico de Conexão (Worklist / DR / CR)</strong>
+                  <span id="badgeDiagGeral" class="badge-diag">⚪ Aguardando teste</span>
+                </div>
+                <p class="encerrar-dica">
+                  Teste primeiro a conexão do servidor Mini-RIS e, opcionalmente, um IP/Porta do CR ou DR.
+                  <strong>Mesmo sem conexão DICOM, o Livro Digital continua funcionando normalmente.</strong>
+                </p>
+                <div class="mwl-diag-form">
+                  <input id="diagHostAlvo" type="text" placeholder="IP opcional (ex: 127.0.0.1 ou 192.168.1.50)">
+                  <input id="diagPortaAlvo" type="number" min="1" max="65535" placeholder="Porta (ex: 4006 ou 104)">
+                  <input id="diagAeAlvo" type="text" maxlength="16" placeholder="AE Title (ex: UPAMWL)">
+                  <button type="button" id="btnDiagnosticarMwl" class="btn-backup">🩺 Testar Conexão</button>
+                </div>
+                <ul id="mwlDiagResultados" class="mwl-diag-lista"></ul>
+              </div>
+
               <div class="mwl-log-box">
                 <div class="mwl-topo">
                   <strong>📡 Últimas conexões DICOM recebidas (Diagnóstico ao vivo)</strong>
