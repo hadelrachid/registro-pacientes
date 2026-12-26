@@ -14,3 +14,7 @@ data/arquivos/
 
 # Atalhos com caminho absoluto específico da máquina
 *.lnk
+
+# Arquivos de contexto gerados localmente pelo Update-Project
+project.txt
+registro-pacientes.txt
