@@ -46,7 +46,7 @@ Mantivemos a arquitetura intencionalmente enxuta para facilitar a manutenção e
 
 ---
 
-## O que o sistema já faz (`v1.1.0`)
+## O que o sistema já faz (`v1.1.1`)
 
 ### 1. Registro e Operação Diária
 * **Numeração mensal automática:** reinicia em `1` a cada novo mês, seguindo o livro de registro radiológico.

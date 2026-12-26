@@ -1,5 +1,5 @@
 UPA 24 H - EUGÊNIO DE MELO — PREFEITURA DE SÃO JOSÉ DOS CAMPOS/SP
-Sistema Local Portátil de Registro de Radiologia (SQLite) — v1.1.0
+Sistema Local Portátil de Registro de Radiologia (SQLite) — v1.1.1
 ==================================================================
 
 COMO USAR

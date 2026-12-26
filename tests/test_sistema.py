@@ -261,13 +261,14 @@ class TestSistemaRadiologia(unittest.TestCase):
             echo = assoc.send_c_echo()
             self.assertEqual(echo.Status, 0x0000)
 
-            for mod in ("DX", "CR"):
+            for mod, aet in (("DX", "VXVUE"), ("CR", "AGFA_CR15")):
                 q = Dataset()
                 q.PatientID = ""
-                q.PatientName = ""
+                q.PatientName = "MARIA^*"
                 q.AccessionNumber = ""
                 sps = Dataset()
                 sps.Modality = mod
+                sps.ScheduledStationAETitle = aet
                 sps.ScheduledProcedureStepStartDate = ""
                 q.ScheduledProcedureStepSequence = Sequence([sps])
 
@@ -276,7 +277,10 @@ class TestSistemaRadiologia(unittest.TestCase):
                     if status and status.Status in (0xFF00, 0xFF01) and ident is not None:
                         encontrados.append(ident)
                 self.assertGreaterEqual(len(encontrados), 1)
-                self.assertEqual(encontrados[0].ScheduledProcedureStepSequence[0].Modality, mod)
+                sps_r = encontrados[0].ScheduledProcedureStepSequence[0]
+                self.assertEqual(sps_r.Modality, mod)
+                self.assertEqual(str(sps_r.ScheduledStationAETitle).strip(), aet)
+                self.assertEqual(str(sps_r.ScheduledProcedureStepStatus), "SCHEDULED")
                 self.assertEqual(str(encontrados[0].PatientName), "MARIA SOUZA")
                 self.assertEqual(str(encontrados[0].PatientID), "FAA-101")
         finally:

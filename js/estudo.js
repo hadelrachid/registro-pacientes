@@ -682,7 +682,21 @@ function renderStatusMwl(mwl) {
 
   ['guiaPortaVx', 'guiaPortaAgfa'].forEach(id => { const el = document.getElementById(id); if (el) el.textContent = cfg.porta || 4006; });
   ['guiaAetVx', 'guiaAetAgfa'].forEach(id => { const el = document.getElementById(id); if (el) el.textContent = cfg.ae_title || 'UPAMWL'; });
+
+  const ulEv = document.getElementById('mwlEventosLista');
+  if (ulEv) {
+    const evs = mwl.eventos || [];
+    if (evs.length === 0) {
+      ulEv.innerHTML = '<li class="mwl-evento-vazio">Nenhuma conexão DICOM recebida nesta sessão.</li>';
+    } else {
+      ulEv.innerHTML = evs.map(ev =>
+        `<li>[${escapeHtml(ev.hora)}] <strong>${escapeHtml(ev.tipo)}</strong> · AE=${escapeHtml(ev.calling_aet)} (${escapeHtml(ev.ip)}) — ${escapeHtml(ev.detalhe)}</li>`
+      ).join('');
+    }
+  }
 }
+
+document.getElementById('btnAtualizarLogMwl')?.addEventListener('click', carregarConfigMwl);
 
 async function carregarConfigMwl() {
   try {
