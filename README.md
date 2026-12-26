@@ -46,7 +46,7 @@ Mantivemos a arquitetura intencionalmente enxuta para facilitar a manutenção e
 
 ---
 
-## O que o sistema já faz (`v1.2.0`)
+## O que o sistema já faz (`v1.2.1`)
 
 ### 1. Identidade Visual Configurável (White-Label para qualquer Unidade)
 * **Título, Subtítulo e Logotipo personalizáveis** diretamente em **🔐 Admin → 🗄️ Arquivo & Limpeza** (sem editar código).
@@ -67,7 +67,9 @@ Mantivemos a arquitetura intencionalmente enxuta para facilitar a manutenção e
   * **Vieworks VXvue (DR)** — `Modality=DX`, `VXVUE`, `DR_VXVUE` (`Setting → DICOM → MWL`).
   * **Agfa CR 15-X / Agfa NX (CR)** — `Modality=CR`, `AGFA_CR15`, `CR_AGFA15X` (responde `CR` mesmo em consultas sem `Modality`).
 * Sem limite arbitrário de pendentes (testado com **>500 registros**), filtro AND de `ScheduledStationName`, busca parcial `PersonName` (`MARIA^*`), opção de **1 etapa `SPS` por exame** ou agrupado, `OperatorsName` correto para o técnico e **log ao vivo de conexões DICOM** no painel Admin.
-* **Simulador DR/CR incluído (`simulador_dr_cr.py` / `simular-dr-cr.bat`):** valida `C-ECHO`, `C-FIND` (VXvue e Agfa), filtros AND e **20 conexões simultâneas** para teste de persistência.
+* **Diagnóstico de Conexão (Semáforo 🟢/🟡/🔴) no Admin:** botão **🩺 Testar Conexão** com auto-teste DICOM `C-ECHO` no Mini-RIS + verificação TCP/DICOM em qualquer IP/Porta do CR ou DR, informando a causa exata de falhas (timeout, firewall, porta fechada) e garantindo operação independente do Livro Digital.
+* **Simulador Visual Paralelo DR/CR (`abrir-simulador-dr-cr.bat` / `simulador_console.py` / `simulador/index.html`):** abre uma interface web própria (`http://127.0.0.1:8085`) simulando **Vieworks VXvue (`DX`)** e **Agfa CR 15-X (`CR`)**, com Worklist real (`C-FIND`), Auto-Refresh, preenchimento automático da janela de registro/exposição ao clicar no paciente, teste de estresse (20x) e escuta `C-ECHO` na porta `11112` para validar o semáforo do Admin.
+* **Simulador CLI (`simulador_dr_cr.py` / `simular-dr-cr.bat`):** validação estrita automatizada de `C-ECHO`, `C-FIND`, filtros AND e 20 conexões simultâneas.
 
 ### 4. Dashboards Gerenciais, Área de Estudo & Relatórios
 * **KPIs completos:** Atendimentos, **Adultos Atendidos (%)**, **Pediatria Atendida (%)**, Total de Exames, Incidências e Técnicos Ativos.
