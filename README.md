@@ -46,7 +46,7 @@ Mantivemos a arquitetura intencionalmente enxuta para facilitar a manutenção e
 
 ---
 
-## O que o sistema já faz (`v1.2.2`)
+## O que o sistema já faz (`v1.3.0`)
 
 ### 1. Identidade Visual Configurável (White-Label para qualquer Unidade)
 * **Título, Subtítulo e Logotipo personalizáveis** diretamente em **🔐 Admin → 🗄️ Arquivo & Limpeza** (sem editar código).
@@ -78,6 +78,13 @@ Mantivemos a arquitetura intencionalmente enxuta para facilitar a manutenção e
 * **Área de Estudo & Contabilidade (Admin):** recarregue arquivos `.xlsx` ou `.zip` antigos para análise sem tocar no banco ativo, com matriz **`Técnico × Tipo de Exame`**.
 * **Exportação Excel (`.xlsx`) formatada para impressão A4** + **Pacote Anual (`.zip`)** com 1 planilha por mês + consolidado anual.
 * **Painel Admin (`🔐 Admin`):** protegido por senha (`PBKDF2-HMAC-SHA256`), com gestão de cadastros, configuração do Mini-RIS, fechamento anual, limpeza de emergência do mês e **atualização automática via GitHub Releases** (preservando `data/` e `python/`).
+
+### 5. Login de Plantão & Operadores (Opcional — Arquitetura UPA 24h)
+* Ativável em **🔐 Admin → 🪪 Plantão** (vem **desativado por padrão** para facilitar os testes iniciais em estação única).
+* **Separação arquitetural obrigatória:**
+  * **Agenda (autenticação humana por plantão):** técnicos (`TECNICO`) e recepção (`RECEPCAO`) fazem login **uma única vez no início do plantão** (sessão configurável de **6h, 8h, 12h ou 24h**, sem pedir senha a cada paciente). O nome do técnico logado é pré-preenchido nos registros e gravado automaticamente na trilha de auditoria (`registro_eventos`).
+  * **Equipamentos CR/DR (identificação técnica DICOM):** o **Agfa CR 15-X** e o **Vieworks VXvue** continuam consultando a Worklist DICOM automaticamente via Calling AE Title / Modo Restrito, sem nunca exigir senha humana.
+* Política opcional para restringir a exclusão de registros somente ao Administrador, além de revogação instantânea de sessão ao redefinir PIN ou desativar um operador.
 
 ---
 

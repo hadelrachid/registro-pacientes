@@ -25,12 +25,15 @@ document.querySelectorAll('.admin-subabas button').forEach(btn => {
     document.getElementById('subabaCadastros')?.classList.toggle('ativa', alvo === 'cadastros');
     document.getElementById('subabaEstudo')?.classList.toggle('ativa', alvo === 'estudo');
     document.getElementById('subabaMwl')?.classList.toggle('ativa', alvo === 'mwl');
+    document.getElementById('subabaPlantao')?.classList.toggle('ativa', alvo === 'plantao');
     document.getElementById('subabaEncerrar')?.classList.toggle('ativa', alvo === 'encerrar');
 
     if (alvo === 'estudo') {
       atualizarAreaEstudo();
     } else if (alvo === 'mwl') {
       carregarConfigMwl();
+    } else if (alvo === 'plantao') {
+      carregarAdminPlantao();
     } else if (alvo === 'encerrar') {
       preencherAnosEncerrar();
       carregarAuditoria();
@@ -966,3 +969,146 @@ async function carregarAuditoria() {
 }
 
 document.getElementById('btnAtualizarAuditoria')?.addEventListener('click', carregarAuditoria);
+
+/* ===== CONTROLE DE PLANTÃO & OPERADORES (ADMIN) ===== */
+async function carregarAdminPlantao() {
+  if (!adminAutenticado) return;
+  try {
+    const res = await api('/api/admin/plantao');
+    const cfg = res.config || { exigir_login: false, duracao_horas: 24, exigir_admin_excluir: false };
+    plantaoConfig = cfg;
+    atualizarBarraPlantao();
+
+    const selEx = document.getElementById('plantaoExigirLogin');
+    const selDur = document.getElementById('plantaoDuracaoHoras');
+    const selAdm = document.getElementById('plantaoExigirAdminExcluir');
+    if (selEx) selEx.value = cfg.exigir_login ? '1' : '0';
+    if (selDur) selDur.value = String(cfg.duracao_horas || 24);
+    if (selAdm) selAdm.value = cfg.exigir_admin_excluir ? '1' : '0';
+
+    renderListaOperadores(res.operadores || []);
+  } catch (err) {
+    mostrarMsg('Erro ao carregar configurações de plantão: ' + err.message, 'erro');
+  }
+}
+
+function renderListaOperadores(lista) {
+  const ul = document.getElementById('listaOperadores');
+  if (!ul) return;
+  if (!lista.length) {
+    ul.innerHTML = '<li class="cadastro-item inativo"><span>Nenhum operador cadastrado ainda.</span></li>';
+    return;
+  }
+  ul.innerHTML = lista.map(op => {
+    const labelPerfil = op.perfil === 'TECNICO' ? 'TÉCNICO' : 'RECEPÇÃO';
+    return `
+      <li class="cadastro-item ${op.ativo ? '' : 'inativo'}" data-op-id="${op.id}" data-op-usuario="${escapeHtml(op.usuario)}" data-op-nome="${escapeHtml(op.nome)}" data-op-ativo="${op.ativo ? '1' : '0'}">
+        <span>
+          <strong>${escapeHtml(op.nome)}</strong>
+          <small style="opacity:.75;">(@${escapeHtml(op.usuario)})</small>
+          <span class="op-perfil-badge">${labelPerfil}</span>
+        </span>
+        <div class="cadastro-acoes">
+          <button type="button" data-op-acao="pin" title="Redefinir PIN/Senha">🔑</button>
+          <button type="button" data-op-acao="toggle">${op.ativo ? 'Desativar' : 'Reativar'}</button>
+          <button type="button" data-op-acao="excluir" class="btn-cad-excluir" title="Excluir operador">🗑️</button>
+        </div>
+      </li>
+    `;
+  }).join('');
+}
+
+document.getElementById('formPlantaoConfig')?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (!adminAutenticado) return;
+  try {
+    const res = await api('/api/admin/plantao/config', {
+      method: 'PUT',
+      body: JSON.stringify({
+        exigir_login: document.getElementById('plantaoExigirLogin').value === '1',
+        duracao_horas: Number(document.getElementById('plantaoDuracaoHoras').value || 24),
+        exigir_admin_excluir: document.getElementById('plantaoExigirAdminExcluir').value === '1'
+      })
+    });
+    plantaoConfig = res.config;
+    atualizarBarraPlantao();
+    mostrarMsg(
+      plantaoConfig.exigir_login
+        ? `Login de Plantão ATIVADO (sessão de ${plantaoConfig.duracao_horas}h). CR/DR continuam livres via DICOM.`
+        : 'Login de Plantão DESATIVADO (modo estação livre).',
+      'ok'
+    );
+  } catch (err) {
+    mostrarMsg(err.message, 'erro');
+    carregarAdminPlantao();
+  }
+});
+
+document.getElementById('formNovoOperador')?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (!adminAutenticado) return;
+  const usuario = document.getElementById('opUsuario').value.trim().toLowerCase();
+  const nome = document.getElementById('opNome').value.trim().toUpperCase();
+  const perfil = document.getElementById('opPerfil').value;
+  const senha = document.getElementById('opSenha').value;
+  try {
+    await api('/api/admin/operadores', {
+      method: 'POST',
+      body: JSON.stringify({ usuario, nome, perfil, senha })
+    });
+    e.target.reset();
+    await carregarAdminPlantao();
+    mostrarMsg(`Operador "${nome}" (@${usuario}) cadastrado com sucesso.`, 'ok');
+  } catch (err) {
+    mostrarMsg(err.message, 'erro');
+  }
+});
+
+document.getElementById('listaOperadores')?.addEventListener('click', async (e) => {
+  const btn = e.target.closest('button[data-op-acao]');
+  if (!btn || !adminAutenticado) return;
+  const li = btn.closest('li[data-op-id]');
+  if (!li) return;
+  const id = Number(li.dataset.opId);
+  const acao = btn.dataset.opAcao;
+  const nome = li.dataset.opNome || '';
+
+  if (acao === 'toggle') {
+    const ativoAtual = li.dataset.opAtivo === '1';
+    try {
+      await api('/api/admin/operadores/' + id, {
+        method: 'PUT',
+        body: JSON.stringify({ ativo: !ativoAtual })
+      });
+      await carregarAdminPlantao();
+      mostrarMsg(ativoAtual ? `Operador "${nome}" desativado.` : `Operador "${nome}" reativado.`, 'ok');
+    } catch (err) {
+      mostrarMsg(err.message, 'erro');
+    }
+  } else if (acao === 'pin') {
+    const novoPin = prompt(`Novo PIN/senha para "${nome}" (mín. 4 caracteres):`);
+    if (novoPin === null) return;
+    if (novoPin.trim().length < 4) {
+      mostrarMsg('O PIN/senha deve ter pelo menos 4 caracteres.', 'erro');
+      return;
+    }
+    try {
+      await api('/api/admin/operadores/' + id, {
+        method: 'PUT',
+        body: JSON.stringify({ senha: novoPin.trim() })
+      });
+      mostrarMsg(`PIN/senha de "${nome}" atualizado. Sessões anteriores foram revogadas.`, 'ok');
+    } catch (err) {
+      mostrarMsg(err.message, 'erro');
+    }
+  } else if (acao === 'excluir') {
+    if (!confirm(`Excluir permanentemente o operador "${nome}"?`)) return;
+    try {
+      await api('/api/admin/operadores/' + id, { method: 'DELETE' });
+      await carregarAdminPlantao();
+      mostrarMsg(`Operador "${nome}" excluído.`, 'ok');
+    } catch (err) {
+      mostrarMsg(err.message, 'erro');
+    }
+  }
+});

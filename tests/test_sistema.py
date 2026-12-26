@@ -435,6 +435,93 @@ class TestSistemaRadiologia(unittest.TestCase):
         self.assertTrue(res["ok"])
         self.assertEqual(res["proximo_numero"], 1)
 
+    # 8. Login de Plantão opcional (Operadores, Sessão 24h, Auditoria e Separação DICOM)
+    def test_08_login_plantao_e_operadores(self):
+        token_adm = self._login_admin()
+
+        # Padrão: desativado
+        st, _, raw = self._req("/api/plantao/status")
+        self.assertEqual(st, 200)
+        self.assertFalse(json.loads(raw.decode())["config"]["exigir_login"])
+
+        # Não permite ativar sem operador ativo cadastrado
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            self._req("/api/admin/plantao/config", "PUT", {"exigir_login": True, "duracao_horas": 24}, token=token_adm)
+        self.assertEqual(ctx.exception.code, 400)
+
+        # Cadastra operador técnico
+        st, _, raw = self._req(
+            "/api/admin/operadores",
+            "POST",
+            {"usuario": "rachid", "nome": "Rachid Silva", "perfil": "TECNICO", "senha": "4321"},
+            token=token_adm,
+        )
+        self.assertEqual(st, 201)
+        op_id = json.loads(raw.decode())["operador"]["id"]
+
+        # Ativa Login de Plantão (24h) + exigir Admin para excluir
+        st, _, raw = self._req(
+            "/api/admin/plantao/config",
+            "PUT",
+            {"exigir_login": True, "duracao_horas": 24, "exigir_admin_excluir": True},
+            token=token_adm,
+        )
+        self.assertEqual(st, 200)
+        self.assertTrue(json.loads(raw.decode())["config"]["exigir_login"])
+
+        # Criar registro sem login de operador deve retornar 401 com requer_plantao
+        payload_reg = {
+            "nome": "PACIENTE PLANTAO",
+            "faa": "FAA-900",
+            "medico": "DR TESTE",
+            "clinica": "ADULTO",
+            "exames": "TORAX PA",
+            "incidencias": 1,
+            "tecnico": "RACHID SILVA",
+        }
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            self._req("/api/registros", "POST", payload_reg)
+        self.assertEqual(ctx.exception.code, 401)
+        self.assertTrue(json.loads(ctx.exception.read().decode()).get("requer_plantao"))
+
+        # Login de Plantão do operador
+        st, _, raw = self._req("/api/plantao/login", "POST", {"usuario": "rachid", "senha": "4321"})
+        self.assertEqual(st, 200)
+        op_data = json.loads(raw.decode())
+        op_token = op_data["token"]
+        self.assertEqual(op_data["operador"]["perfil"], "TECNICO")
+
+        # Cria registro autenticado como operador
+        st, _, raw = self._req(
+            "/api/registros",
+            "POST",
+            payload_reg,
+            extra_headers={"X-Operador-Token": op_token},
+        )
+        self.assertEqual(st, 201)
+        reg_id = json.loads(raw.decode())["registro"]["id"]
+
+        # Auditoria deve registrar o operador real
+        st, _, raw = self._req("/api/admin/auditoria?limit=10", token=token_adm)
+        eventos = json.loads(raw.decode())["eventos"]
+        self.assertTrue(any(e["acao"] == "REGISTRO_CRIADO" and "RACHID SILVA" in e["operador"] for e in eventos))
+
+        # Com exigir_admin_excluir=True, operador comum não pode excluir (401), mas Admin pode (200)
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            self._req(f"/api/registros/{reg_id}", "DELETE", extra_headers={"X-Operador-Token": op_token})
+        self.assertEqual(ctx.exception.code, 401)
+
+        st, _, _ = self._req(f"/api/registros/{reg_id}", "DELETE", token=token_adm)
+        self.assertEqual(st, 200)
+
+        # Logout do plantão e desativação limpa
+        st, _, _ = self._req("/api/plantao/logout", "POST", {}, extra_headers={"X-Operador-Token": op_token})
+        self.assertEqual(st, 200)
+        st, _, _ = self._req("/api/admin/plantao/config", "PUT", {"exigir_login": False, "exigir_admin_excluir": False}, token=token_adm)
+        self.assertEqual(st, 200)
+        st, _, _ = self._req(f"/api/admin/operadores/{op_id}", "DELETE", token=token_adm)
+        self.assertEqual(st, 200)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

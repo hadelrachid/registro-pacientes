@@ -55,10 +55,15 @@ LOGO_CUSTOM_PATH = DATA_DIR / "logo_custom.png"
 LOGO_PADRAO_PATH = BASE_DIR / "img" / "logo.png"
 EXCEL_ORIGEM = DATA_DIR / "REGISTRO DE PACIENTES.xlsx"
 
-APP_VERSION = "v1.2.2"
+APP_VERSION = "v1.3.0"
 IDENTIDADE_PADRAO = {
     "titulo": "UPA 24 H - Eugênio de Melo",
     "subtitulo": "Prefeitura de São José dos Campos/SP",
+}
+PLANTAO_CONFIG_PADRAO = {
+    "exigir_login": False,
+    "duracao_horas": 24,
+    "exigir_admin_excluir": False,
 }
 MAX_BACKUPS_DIARIOS = 30
 MAX_BACKUPS_MANUAIS = 20
@@ -69,6 +74,7 @@ LOGIN_BLOQUEIO_SEG = 60
 
 DB_LOCK = threading.RLock()
 ADMIN_TOKENS = {}       # token -> timestamp expiração
+OPERADOR_TOKENS = {}    # token -> {"id", "usuario", "nome", "perfil", "exp"}
 LOGIN_TENTATIVAS = {}   # ip -> {"falhas": int, "bloqueado_ate": float}
 SENHA_ADMIN_PADRAO = "1234"
 ALLOWED_STATIC_DIRS = {"css", "js", "img"}
@@ -432,6 +438,16 @@ def inicializar_banco() -> dict:
                 BEGIN
                     SELECT RAISE(ABORT, 'registro_eventos e imutavel');
                 END;
+
+                CREATE TABLE IF NOT EXISTS operadores (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    usuario TEXT NOT NULL UNIQUE,
+                    nome TEXT NOT NULL,
+                    perfil TEXT NOT NULL CHECK(perfil IN ('TECNICO', 'RECEPCAO')),
+                    senha_hash TEXT NOT NULL,
+                    ativo INTEGER NOT NULL DEFAULT 1,
+                    criado_em TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+                );
                 """
             )
             conn.commit()
@@ -462,6 +478,11 @@ def inicializar_banco() -> dict:
                 conn.execute(
                     "INSERT INTO meta (chave, valor) VALUES ('mwl_config', ?)",
                     (json.dumps(CONFIG_MWL_PADRAO, ensure_ascii=False),),
+                )
+            if not conn.execute("SELECT valor FROM meta WHERE chave = 'plantao_config'").fetchone():
+                conn.execute(
+                    "INSERT INTO meta (chave, valor) VALUES ('plantao_config', ?)",
+                    (json.dumps(PLANTAO_CONFIG_PADRAO, ensure_ascii=False),),
                 )
 
             # Migração segura: código estável de procedimento nos cadastros de exames
@@ -730,6 +751,61 @@ def salvar_identidade(novo: dict) -> dict:
     return payload
 
 
+def ler_config_plantao() -> dict:
+    with DB_LOCK:
+        conn = abrir_conexao()
+        try:
+            row = conn.execute("SELECT valor FROM meta WHERE chave = 'plantao_config'").fetchone()
+        finally:
+            conn.close()
+    cfg = dict(PLANTAO_CONFIG_PADRAO)
+    if row:
+        try:
+            salvo = json.loads(row["valor"])
+            if isinstance(salvo, dict):
+                cfg["exigir_login"] = bool(salvo.get("exigir_login", False))
+                dh = int(salvo.get("duracao_horas", 24))
+                cfg["duracao_horas"] = dh if dh in (6, 8, 12, 24) else 24
+                cfg["exigir_admin_excluir"] = bool(salvo.get("exigir_admin_excluir", False))
+        except Exception:
+            pass
+    return cfg
+
+
+def salvar_config_plantao(novo: dict) -> dict:
+    atual = ler_config_plantao()
+    exigir = bool((novo or {}).get("exigir_login", atual["exigir_login"]))
+    try:
+        dh = int((novo or {}).get("duracao_horas", atual["duracao_horas"]))
+    except (ValueError, TypeError):
+        dh = atual["duracao_horas"]
+    if dh not in (6, 8, 12, 24):
+        dh = 24
+    exigir_adm_exc = bool((novo or {}).get("exigir_admin_excluir", atual["exigir_admin_excluir"]))
+    payload = {
+        "exigir_login": exigir,
+        "duracao_horas": dh,
+        "exigir_admin_excluir": exigir_adm_exc,
+    }
+    with DB_LOCK:
+        conn = abrir_conexao()
+        try:
+            conn.execute(
+                "INSERT OR REPLACE INTO meta (chave, valor) VALUES ('plantao_config', ?)",
+                (json.dumps(payload, ensure_ascii=False),),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+    return payload
+
+
+def revogar_tokens_operador(op_id: int) -> None:
+    with DB_LOCK:
+        for tk in [k for k, v in list(OPERADOR_TOKENS.items()) if v.get("id") == op_id]:
+            OPERADOR_TOKENS.pop(tk, None)
+
+
 def ler_config_mwl() -> dict:
     with DB_LOCK:
         conn = abrir_conexao()
@@ -963,6 +1039,44 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
             return False
         return True
 
+    def _obter_operador_atual(self):
+        token = (self.headers.get("X-Operador-Token") or "").strip()
+        if not token:
+            return None
+        agora = time.time()
+        with DB_LOCK:
+            info = OPERADOR_TOKENS.get(token)
+            if not info:
+                return None
+            if agora > info.get("exp", 0):
+                OPERADOR_TOKENS.pop(token, None)
+                return None
+            return dict(info)
+
+    def _exigir_operador(self) -> bool:
+        cfg = ler_config_plantao()
+        if not cfg.get("exigir_login", False):
+            return True
+        if self._obter_operador_atual() is not None or self._eh_admin():
+            return True
+        self._enviar_json(
+            {
+                "ok": False,
+                "erro": "Inicie o plantão (Login de Operador) para realizar esta operação.",
+                "requer_plantao": True,
+            },
+            HTTPStatus.UNAUTHORIZED,
+        )
+        return False
+
+    def _identificar_ator(self, fallback: str = "") -> str:
+        op = self._obter_operador_atual()
+        if op:
+            return f"{op['perfil']}:{op['nome']} ({op['usuario']})"[:64]
+        if self._eh_admin():
+            return "ADMIN"
+        return str(fallback or "")[:64]
+
     def _servir_arquivo_estatico(self, caminho_url: str):
         limpo = urllib.parse.unquote(caminho_url.split("?", 1)[0]).lstrip("/")
         if limpo == "":
@@ -1080,11 +1194,52 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
                 self._enviar_json({"ok": True, "mwl": MINI_RIS.status()})
                 return
 
-            if rota == "/api/admin/identidade":
+            if rota == "/api/plantao/status":
+                cfg = ler_config_plantao()
+                op = self._obter_operador_atual()
+                self._enviar_json({
+                    "ok": True,
+                    "config": cfg,
+                    "autenticado": op is not None,
+                    "operador": (
+                        {
+                            "id": op["id"],
+                            "usuario": op["usuario"],
+                            "nome": op["nome"],
+                            "perfil": op["perfil"],
+                        }
+                        if op else None
+                    ),
+                })
+                return
+
+            if rota == "/api/admin/plantao":
                 if not self._exigir_admin():
                     return
-                ident = salvar_identidade(body)
-                self._enviar_json({"ok": True, "identidade": ident})
+                with DB_LOCK:
+                    conn = abrir_conexao()
+                    try:
+                        rows = conn.execute(
+                            "SELECT id, usuario, nome, perfil, ativo, criado_em FROM operadores ORDER BY ativo DESC, nome COLLATE NOCASE"
+                        ).fetchall()
+                    finally:
+                        conn.close()
+                operadores = [
+                    {
+                        "id": r["id"],
+                        "usuario": r["usuario"],
+                        "nome": r["nome"],
+                        "perfil": r["perfil"],
+                        "ativo": bool(r["ativo"]),
+                        "criado_em": iso_para_br(r["criado_em"]),
+                    }
+                    for r in rows
+                ]
+                self._enviar_json({
+                    "ok": True,
+                    "config": ler_config_plantao(),
+                    "operadores": operadores,
+                })
                 return
 
             if rota == "/api/admin/auditoria":
@@ -1669,7 +1824,139 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
 
             body = self._ler_json()
 
+            if rota == "/api/plantao/login":
+                ip_cli = str(self.client_address[0] if self.client_address else "local")
+                agora = time.time()
+                with DB_LOCK:
+                    info_t = LOGIN_TENTATIVAS.get(ip_cli) or {"falhas": 0, "bloqueado_ate": 0.0}
+                    if agora < info_t["bloqueado_ate"]:
+                        rest = int(info_t["bloqueado_ate"] - agora) + 1
+                        self._enviar_json(
+                            {"ok": False, "erro": f"Muitas tentativas inválidas. Aguarde {rest}s para tentar novamente."},
+                            HTTPStatus.TOO_MANY_REQUESTS,
+                        )
+                        return
+
+                usuario = str(body.get("usuario", "")).strip().lower()
+                senha = str(body.get("senha", ""))
+                with DB_LOCK:
+                    conn = abrir_conexao()
+                    try:
+                        row = conn.execute(
+                            "SELECT id, usuario, nome, perfil, senha_hash, ativo FROM operadores WHERE LOWER(usuario) = ?",
+                            (usuario,),
+                        ).fetchone()
+                    finally:
+                        conn.close()
+
+                if not row or not bool(row["ativo"]) or not _verificar_senha(senha, row["senha_hash"]):
+                    with DB_LOCK:
+                        info_t = LOGIN_TENTATIVAS.get(ip_cli) or {"falhas": 0, "bloqueado_ate": 0.0}
+                        info_t["falhas"] += 1
+                        if info_t["falhas"] >= LOGIN_MAX_FALHAS:
+                            info_t["bloqueado_ate"] = time.time() + LOGIN_BLOQUEIO_SEG
+                            info_t["falhas"] = 0
+                        LOGIN_TENTATIVAS[ip_cli] = info_t
+                    self._enviar_json({"ok": False, "erro": "Usuário ou PIN/senha de plantão inválidos."}, HTTPStatus.UNAUTHORIZED)
+                    return
+
+                cfg_p = ler_config_plantao()
+                ttl_seg = int(cfg_p.get("duracao_horas", 24)) * 3600
+                token = secrets.token_hex(24)
+                exp_ts = time.time() + ttl_seg
+                op_info = {
+                    "id": row["id"],
+                    "usuario": row["usuario"],
+                    "nome": row["nome"],
+                    "perfil": row["perfil"],
+                    "exp": exp_ts,
+                }
+                with DB_LOCK:
+                    LOGIN_TENTATIVAS.pop(ip_cli, None)
+                    exp_agora = time.time()
+                    for tk in [k for k, v in list(OPERADOR_TOKENS.items()) if v.get("exp", 0) <= exp_agora]:
+                        OPERADOR_TOKENS.pop(tk, None)
+                    OPERADOR_TOKENS[token] = op_info
+                    registrar_evento_auditoria(
+                        "PLANTAO_LOGIN",
+                        operador=f"{row['perfil']}:{row['nome']} ({row['usuario']})",
+                        detalhes=f"Sessão válida por {cfg_p.get('duracao_horas', 24)}h",
+                    )
+                self._enviar_json({
+                    "ok": True,
+                    "token": token,
+                    "operador": {
+                        "id": row["id"],
+                        "usuario": row["usuario"],
+                        "nome": row["nome"],
+                        "perfil": row["perfil"],
+                    },
+                    "duracao_horas": cfg_p.get("duracao_horas", 24),
+                })
+                return
+
+            if rota == "/api/plantao/logout":
+                token = (self.headers.get("X-Operador-Token") or "").strip()
+                op = None
+                with DB_LOCK:
+                    op = OPERADOR_TOKENS.pop(token, None)
+                    if op:
+                        registrar_evento_auditoria(
+                            "PLANTAO_LOGOUT",
+                            operador=f"{op['perfil']}:{op['nome']} ({op['usuario']})",
+                            detalhes="Encerramento de plantão",
+                        )
+                self._enviar_json({"ok": True})
+                return
+
+            if rota == "/api/admin/operadores":
+                if not self._exigir_admin():
+                    return
+                usuario = re.sub(r"[^a-z0-9._-]", "", str(body.get("usuario", "")).strip().lower())[:32]
+                nome = str(body.get("nome", "")).strip().upper()[:80]
+                perfil = str(body.get("perfil", "TECNICO")).strip().upper()
+                senha = str(body.get("senha", "")).strip()
+                if not usuario or len(usuario) < 2:
+                    self._enviar_json({"ok": False, "erro": "Informe um usuário válido (mín. 2 caracteres, letras/números)."}, HTTPStatus.BAD_REQUEST)
+                    return
+                if not nome:
+                    self._enviar_json({"ok": False, "erro": "Informe o nome completo do operador."}, HTTPStatus.BAD_REQUEST)
+                    return
+                if perfil not in ("TECNICO", "RECEPCAO"):
+                    self._enviar_json({"ok": False, "erro": "Perfil inválido (use TECNICO ou RECEPCAO)."}, HTTPStatus.BAD_REQUEST)
+                    return
+                if len(senha) < 4:
+                    self._enviar_json({"ok": False, "erro": "O PIN/senha deve ter pelo menos 4 caracteres."}, HTTPStatus.BAD_REQUEST)
+                    return
+                with DB_LOCK:
+                    conn = abrir_conexao()
+                    try:
+                        cur = conn.execute(
+                            "INSERT INTO operadores (usuario, nome, perfil, senha_hash, ativo) VALUES (?, ?, ?, ?, 1)",
+                            (usuario, nome, perfil, _hash_senha(senha)),
+                        )
+                        op_id = cur.lastrowid
+                        registrar_evento_auditoria(
+                            "OPERADOR_CRIADO",
+                            operador="ADMIN",
+                            detalhes=f"{perfil}: {nome} ({usuario})",
+                            conn=conn,
+                        )
+                        conn.commit()
+                    except sqlite3.IntegrityError:
+                        self._enviar_json({"ok": False, "erro": f"Já existe um operador com o usuário '{usuario}'."}, HTTPStatus.CONFLICT)
+                        return
+                    finally:
+                        conn.close()
+                self._enviar_json(
+                    {"ok": True, "operador": {"id": op_id, "usuario": usuario, "nome": nome, "perfil": perfil, "ativo": True}},
+                    HTTPStatus.CREATED,
+                )
+                return
+
             if rota == "/api/registros":
+                if not self._exigir_operador():
+                    return
                 nome = str(body.get("nome", "")).strip().upper()
                 faa = str(body.get("faa", "")).strip().upper()
                 medico = str(body.get("medico", "")).strip().upper()
@@ -1709,7 +1996,7 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
                         registrar_evento_auditoria(
                             "REGISTRO_CRIADO",
                             registro_id=novo_id,
-                            operador=tecnico,
+                            operador=self._identificar_ator(tecnico),
                             detalhes=f"Nº {numero} · FAA {faa} · Exames: {exames}",
                             conn=conn,
                         )
@@ -1899,40 +2186,85 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
                 self._enviar_json({"ok": True, "identidade": ident})
                 return
 
-            if rota == "/api/admin/auditoria":
+            if rota == "/api/admin/plantao/config":
                 if not self._exigir_admin():
                     return
-                try:
-                    limite = max(1, min(500, int(qs.get("limit", ["100"])[0])))
-                except ValueError:
-                    limite = 100
+                quer_ativar = bool(body.get("exigir_login", False))
+                if quer_ativar:
+                    with DB_LOCK:
+                        conn = abrir_conexao()
+                        try:
+                            qtd_ops = conn.execute("SELECT COUNT(*) FROM operadores WHERE ativo = 1").fetchone()[0]
+                        finally:
+                            conn.close()
+                    if qtd_ops == 0:
+                        self._enviar_json(
+                            {"ok": False, "erro": "Cadastre pelo menos 1 operador ativo antes de exigir Login de Plantão."},
+                            HTTPStatus.BAD_REQUEST,
+                        )
+                        return
+                cfg = salvar_config_plantao(body)
+                registrar_evento_auditoria(
+                    "PLANTAO_CONFIG_ALTERADA",
+                    operador="ADMIN",
+                    detalhes=f"exigir_login={cfg['exigir_login']} · {cfg['duracao_horas']}h · admin_excluir={cfg['exigir_admin_excluir']}",
+                )
+                self._enviar_json({"ok": True, "config": cfg})
+                return
+
+            m_op = re.match(r"^/api/admin/operadores/(\d+)$", rota)
+            if m_op:
+                if not self._exigir_admin():
+                    return
+                op_id = int(m_op.group(1))
                 with DB_LOCK:
                     conn = abrir_conexao()
                     try:
-                        rows = conn.execute(
-                            """
-                            SELECT id, data_hora, registro_id, acao, operador, estacao, detalhes
-                            FROM registro_eventos
-                            ORDER BY id DESC
-                            LIMIT ?
-                            """,
-                            (limite,),
-                        ).fetchall()
+                        atual = conn.execute(
+                            "SELECT id, usuario, nome, perfil, ativo FROM operadores WHERE id = ?",
+                            (op_id,),
+                        ).fetchone()
+                        if not atual:
+                            self._enviar_json({"ok": False, "erro": "Operador não encontrado."}, HTTPStatus.NOT_FOUND)
+                            return
+                        novo_nome = str(body.get("nome", atual["nome"])).strip().upper()[:80]
+                        novo_perfil = str(body.get("perfil", atual["perfil"])).strip().upper()
+                        novo_ativo = 1 if body.get("ativo", bool(atual["ativo"])) else 0
+                        nova_senha = str(body.get("senha", "")).strip() if "senha" in body else ""
+                        if not novo_nome:
+                            self._enviar_json({"ok": False, "erro": "Nome não pode ficar vazio."}, HTTPStatus.BAD_REQUEST)
+                            return
+                        if novo_perfil not in ("TECNICO", "RECEPCAO"):
+                            self._enviar_json({"ok": False, "erro": "Perfil inválido."}, HTTPStatus.BAD_REQUEST)
+                            return
+                        if nova_senha:
+                            if len(nova_senha) < 4:
+                                self._enviar_json({"ok": False, "erro": "O novo PIN/senha deve ter pelo menos 4 caracteres."}, HTTPStatus.BAD_REQUEST)
+                                return
+                            conn.execute(
+                                "UPDATE operadores SET nome = ?, perfil = ?, ativo = ?, senha_hash = ? WHERE id = ?",
+                                (novo_nome, novo_perfil, novo_ativo, _hash_senha(nova_senha), op_id),
+                            )
+                        else:
+                            conn.execute(
+                                "UPDATE operadores SET nome = ?, perfil = ?, ativo = ? WHERE id = ?",
+                                (novo_nome, novo_perfil, novo_ativo, op_id),
+                            )
+                        registrar_evento_auditoria(
+                            "OPERADOR_ATUALIZADO",
+                            operador="ADMIN",
+                            detalhes=f"{atual['usuario']} -> {novo_perfil} · ativo={bool(novo_ativo)}",
+                            conn=conn,
+                        )
+                        conn.commit()
                     finally:
                         conn.close()
-                eventos = [
-                    {
-                        "id": r["id"],
-                        "data_hora": iso_para_br(r["data_hora"]),
-                        "registro_id": r["registro_id"],
-                        "acao": r["acao"],
-                        "operador": r["operador"],
-                        "estacao": r["estacao"],
-                        "detalhes": r["detalhes"],
-                    }
-                    for r in rows
-                ]
-                self._enviar_json({"ok": True, "eventos": eventos})
+                if not novo_ativo or nova_senha:
+                    revogar_tokens_operador(op_id)
+                self._enviar_json({
+                    "ok": True,
+                    "operador": {"id": op_id, "usuario": atual["usuario"], "nome": novo_nome, "perfil": novo_perfil, "ativo": bool(novo_ativo)},
+                })
                 return
 
             if rota == "/api/admin/mwl/config":
@@ -1945,6 +2277,8 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
 
             m_mwl = re.match(r"^/api/registros/(\d+)/mwl-status$", rota)
             if m_mwl:
+                if not self._exigir_operador():
+                    return
                 reg_id = int(m_mwl.group(1))
                 novo_status = str(body.get("mwl_status", "")).strip().upper()
                 if novo_status not in ("PENDENTE", "REALIZADO"):
@@ -1963,6 +2297,7 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
                         registrar_evento_auditoria(
                             "STATUS_MWL_ALTERADO",
                             registro_id=reg_id,
+                            operador=self._identificar_ator(),
                             detalhes=f"MWL -> {novo_status}",
                             conn=conn,
                         )
@@ -1974,6 +2309,8 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
 
             m_exec = re.match(r"^/api/registros/(\d+)/execucao$", rota)
             if m_exec:
+                if not self._exigir_operador():
+                    return
                 reg_id = int(m_exec.group(1))
                 status_ex = str(body.get("status_exame", "")).strip().upper()
                 if status_ex not in ("NAO_INICIADO", "EM_ANDAMENTO", "REALIZADO", "CANCELADO"):
@@ -2002,6 +2339,7 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
                         registrar_evento_auditoria(
                             "STATUS_EXAME_ALTERADO",
                             registro_id=reg_id,
+                            operador=self._identificar_ator(),
                             detalhes=f"Execução -> {status_ex}",
                             conn=conn,
                         )
@@ -2013,6 +2351,8 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
 
             m_reg = re.match(r"^/api/registros/(\d+)$", rota)
             if m_reg:
+                if not self._exigir_operador():
+                    return
                 reg_id = int(m_reg.group(1))
                 nome = str(body.get("nome", "")).strip().upper()
                 faa = str(body.get("faa", "")).strip().upper()
@@ -2050,7 +2390,7 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
                         registrar_evento_auditoria(
                             "REGISTRO_EDITADO",
                             registro_id=reg_id,
-                            operador=tecnico,
+                            operador=self._identificar_ator(tecnico),
                             detalhes=f"FAA {faa} · Exames: {exames}",
                             conn=conn,
                         )
@@ -2121,8 +2461,40 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
                 self._enviar_json({"ok": True, "identidade": ler_identidade()})
                 return
 
+            m_op = re.match(r"^/api/admin/operadores/(\d+)$", rota)
+            if m_op:
+                if not self._exigir_admin():
+                    return
+                op_id = int(m_op.group(1))
+                with DB_LOCK:
+                    conn = abrir_conexao()
+                    try:
+                        row = conn.execute("SELECT usuario, nome FROM operadores WHERE id = ?", (op_id,)).fetchone()
+                        if not row:
+                            self._enviar_json({"ok": False, "erro": "Operador não encontrado."}, HTTPStatus.NOT_FOUND)
+                            return
+                        conn.execute("DELETE FROM operadores WHERE id = ?", (op_id,))
+                        registrar_evento_auditoria(
+                            "OPERADOR_EXCLUIDO",
+                            operador="ADMIN",
+                            detalhes=f"{row['nome']} ({row['usuario']})",
+                            conn=conn,
+                        )
+                        conn.commit()
+                    finally:
+                        conn.close()
+                revogar_tokens_operador(op_id)
+                self._enviar_json({"ok": True, "id": op_id})
+                return
+
             m_reg = re.match(r"^/api/registros/(\d+)$", rota)
             if m_reg:
+                cfg_p = ler_config_plantao()
+                if cfg_p.get("exigir_admin_excluir", False):
+                    if not self._exigir_admin():
+                        return
+                elif not self._exigir_operador():
+                    return
                 reg_id = int(m_reg.group(1))
                 with DB_LOCK:
                     conn = abrir_conexao()
@@ -2137,6 +2509,7 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
                         registrar_evento_auditoria(
                             "REGISTRO_EXCLUIDO",
                             registro_id=reg_id,
+                            operador=self._identificar_ator(),
                             detalhes="Exclusão lógica na consulta",
                             conn=conn,
                         )

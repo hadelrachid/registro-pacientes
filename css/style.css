@@ -606,7 +606,44 @@ tbody input:focus, tbody select:focus { outline:none; border-color:var(--border-
 .msg.ok { background:var(--ok-bg); color:var(--ok-text); display:block; }
 .msg.erro { background:var(--err-bg); color:var(--err-text); display:block; }
 
+/* PLANTÃO & OPERADORES */
+.plantao-bar {
+  width:100%; margin-top:10px; padding-top:10px; border-top:1px dashed var(--border);
+  display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;
+}
+.plantao-badge {
+  font-size:12px; font-weight:600; padding:4px 10px; border-radius:999px;
+  background:var(--bg-card); border:1px solid var(--border); color:var(--text);
+}
+.plantao-badge.ativo {
+  border-color:var(--ok-text); color:var(--ok-text); background:var(--ok-bg);
+}
+.plantao-acoes { display:flex; gap:8px; flex-wrap:wrap; }
+
+.operador-form-grid {
+  display:grid; grid-template-columns:1fr 1.4fr 1.1fr 1fr auto; gap:8px; align-items:center;
+}
+.operador-form-grid input, .operador-form-grid select { padding:9px 10px; font-size:13px; }
+.op-perfil-badge {
+  display:inline-block; margin-left:6px; padding:2px 7px; border-radius:999px;
+  font-size:10px; font-weight:700; letter-spacing:.4px;
+  background:var(--bg-card); border:1px solid var(--border); color:var(--accent);
+}
+
+.modal-plantao {
+  position:fixed; inset:0; z-index:999; background:rgba(0,0,0,.68);
+  display:flex; align-items:center; justify-content:center; padding:16px;
+}
+.modal-plantao-card {
+  width:100%; max-width:420px; background:var(--bg-card); border:1px solid var(--border);
+  border-radius:14px; padding:22px; box-shadow:0 18px 48px rgba(0,0,0,.45);
+}
+.modal-plantao-card h3 { margin:0 0 8px 0; font-size:17px; color:var(--gold); }
+.modal-plantao-form { display:flex; flex-direction:column; gap:12px; }
+.modal-plantao-acoes { display:flex; gap:10px; justify-content:flex-end; margin-top:6px; }
+
 @media (max-width:800px) {
+  .operador-form-grid { grid-template-columns:1fr; }
   .filtros { grid-template-columns:1fr 1fr; }
   .filtros-dash { grid-template-columns:1fr 1fr; }
   .topo-info { grid-template-columns:1fr; }

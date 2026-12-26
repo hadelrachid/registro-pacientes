@@ -22,6 +22,11 @@ try { adminToken = sessionStorage.getItem('adminTokenRadiologia') || ''; } catch
 let adminAutenticado = false;
 let adminSenhaPadrao = true;
 
+let operadorToken = '';
+try { operadorToken = localStorage.getItem('operadorTokenRadiologia') || ''; } catch (e) {}
+let operadorAtual = null;
+let plantaoConfig = { exigir_login: false, duracao_horas: 24, exigir_admin_excluir: false };
+
 /* ===== ELEMENTOS ===== */
 const badgeBanco = document.getElementById('badgeBanco');
 const infoBackup = document.getElementById('infoBackup');
@@ -75,6 +80,7 @@ const btnAdminSair = document.getElementById('btnAdminSair');
 async function api(url, opts = {}) {
   const headers = { 'Content-Type': 'application/json', ...(opts.headers || {}) };
   if (adminToken) headers['X-Admin-Token'] = adminToken;
+  if (operadorToken) headers['X-Operador-Token'] = operadorToken;
   const res = await fetch(url, { ...opts, headers });
   let data = null;
   try {
@@ -82,7 +88,10 @@ async function api(url, opts = {}) {
   } catch (e) {
     throw new Error('Resposta inválida do servidor (HTTP ' + res.status + ').');
   }
-  if (res.status === 401 && adminAutenticado) {
+  if (res.status === 401 && data && data.requer_plantao) {
+    definirOperadorSessao('', null);
+    abrirModalPlantao();
+  } else if (res.status === 401 && adminAutenticado) {
     definirAdminSessao('', false);
   }
   if (!res.ok || !data.ok) {
@@ -183,13 +192,113 @@ function aplicarIdentidade(ident, bustLogo = false) {
   }
 }
 
+/* ===== SESSÃO DE PLANTÃO (OPERADOR) ===== */
+const plantaoBar = document.getElementById('plantaoBar');
+const plantaoBadge = document.getElementById('plantaoBadge');
+const btnAbrirLoginPlantao = document.getElementById('btnAbrirLoginPlantao');
+const btnSairPlantao = document.getElementById('btnSairPlantao');
+const modalPlantao = document.getElementById('modalPlantao');
+const formPlantaoLogin = document.getElementById('formPlantaoLogin');
+const plantaoUsuarioInput = document.getElementById('plantaoUsuarioInput');
+const plantaoSenhaInput = document.getElementById('plantaoSenhaInput');
+const modalPlantaoErro = document.getElementById('modalPlantaoErro');
+const btnFecharModalPlantao = document.getElementById('btnFecharModalPlantao');
+
+function definirOperadorSessao(token, operador) {
+  operadorToken = token || '';
+  operadorAtual = operador || null;
+  try {
+    if (operadorToken) localStorage.setItem('operadorTokenRadiologia', operadorToken);
+    else localStorage.removeItem('operadorTokenRadiologia');
+  } catch (e) {}
+  atualizarBarraPlantao();
+}
+
+function aplicarTecnicoDoPlantao() {
+  if (operadorAtual && operadorAtual.perfil === 'TECNICO' && tecnicoInput && !tecnicoInput.value.trim()) {
+    tecnicoInput.value = operadorAtual.nome;
+  }
+}
+
+function atualizarBarraPlantao() {
+  if (!plantaoBar) return;
+  const exigir = !!plantaoConfig.exigir_login;
+  if (!exigir && !operadorAtual) {
+    plantaoBar.style.display = 'none';
+    return;
+  }
+  plantaoBar.style.display = 'flex';
+  if (operadorAtual) {
+    const labelPerfil = operadorAtual.perfil === 'TECNICO' ? 'Técnico' : 'Recepção';
+    plantaoBadge.classList.add('ativo');
+    plantaoBadge.textContent = `🪪 Plantão ativo: ${operadorAtual.nome} (${labelPerfil})`;
+    btnAbrirLoginPlantao.textContent = '🔄 Trocar Plantonista';
+    btnSairPlantao.style.display = 'inline-block';
+    aplicarTecnicoDoPlantao();
+  } else {
+    plantaoBadge.classList.remove('ativo');
+    plantaoBadge.textContent = '🔒 Login de Plantão ativo — Nenhum operador identificado';
+    btnAbrirLoginPlantao.textContent = '🔑 Iniciar Plantão';
+    btnSairPlantao.style.display = 'none';
+  }
+}
+
+function abrirModalPlantao() {
+  if (!modalPlantao) return;
+  if (modalPlantaoErro) { modalPlantaoErro.style.display = 'none'; modalPlantaoErro.textContent = ''; }
+  modalPlantao.style.display = 'flex';
+  setTimeout(() => plantaoUsuarioInput?.focus(), 40);
+}
+
+function fecharModalPlantao() {
+  if (modalPlantao) modalPlantao.style.display = 'none';
+}
+
+btnAbrirLoginPlantao?.addEventListener('click', abrirModalPlantao);
+btnFecharModalPlantao?.addEventListener('click', fecharModalPlantao);
+
+formPlantaoLogin?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (modalPlantaoErro) { modalPlantaoErro.style.display = 'none'; modalPlantaoErro.textContent = ''; }
+  try {
+    const res = await api('/api/plantao/login', {
+      method: 'POST',
+      body: JSON.stringify({
+        usuario: plantaoUsuarioInput.value.trim(),
+        senha: plantaoSenhaInput.value
+      })
+    });
+    plantaoSenhaInput.value = '';
+    definirOperadorSessao(res.token, res.operador);
+    fecharModalPlantao();
+    if (res.operador?.perfil === 'TECNICO' && tecnicoInput) {
+      tecnicoInput.value = res.operador.nome;
+    }
+    mostrarMsg(`Plantão iniciado para ${res.operador.nome} (sessão válida por ${res.duracao_horas}h).`, 'ok');
+  } catch (err) {
+    if (modalPlantaoErro) {
+      modalPlantaoErro.textContent = err.message;
+      modalPlantaoErro.style.display = 'block';
+    }
+  }
+});
+
+btnSairPlantao?.addEventListener('click', async () => {
+  try {
+    await api('/api/plantao/logout', { method: 'POST', body: '{}' });
+  } catch (e) {}
+  definirOperadorSessao('', null);
+  mostrarMsg('Plantão encerrado nesta estação.', 'ok');
+});
+
 /* ===== CARREGAMENTO INICIAL ===== */
 async function carregarTudo() {
   try {
-    const [statusData, identData, adminData, cadAtivosData, cadTodosData, regData] = await Promise.all([
+    const [statusData, identData, adminData, plantaoData, cadAtivosData, cadTodosData, regData] = await Promise.all([
       api('/api/status'),
       api('/api/identidade'),
       api('/api/admin/status'),
+      api('/api/plantao/status'),
       api('/api/cadastros'),
       api('/api/cadastros?todos=1'),
       api('/api/registros')
@@ -199,6 +308,12 @@ async function carregarTudo() {
     aplicarIdentidade(identData.identidade, false);
     adminSenhaPadrao = !!adminData.senha_padrao;
     definirAdminSessao(adminData.autenticado ? adminToken : '', adminData.autenticado);
+
+    plantaoConfig = plantaoData.config || { exigir_login: false, duracao_horas: 24, exigir_admin_excluir: false };
+    definirOperadorSessao(plantaoData.autenticado ? operadorToken : '', plantaoData.operador || null);
+    if (plantaoConfig.exigir_login && !plantaoData.autenticado && !adminData.autenticado) {
+      abrirModalPlantao();
+    }
 
     cadastrosAtivos = cadAtivosData.cadastros;
     cadastrosTodos = cadTodosData.cadastros;
@@ -604,6 +719,7 @@ form.addEventListener('submit', async (e) => {
     incidenciasInput.value = 1;
     fecharPainelExames();
     renderMultiExames();
+    aplicarTecnicoDoPlantao();
     await recarregarRegistros();
     document.getElementById('nome').focus();
   } catch (err) {

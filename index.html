@@ -14,7 +14,7 @@
       <div class="logo"><img id="headerLogo" src="/api/logo" alt="Logotipo da Unidade"></div>
       <div class="header-text">
         <h1 id="headerTitulo">UPA 24 H - Eugênio de Melo</h1>
-        <p><span id="headerSubtitulo">Prefeitura de São José dos Campos/SP</span> · Registro, consulta, dashboard e administração · <strong>v1.2.2</strong></p>
+        <p><span id="headerSubtitulo">Prefeitura de São José dos Campos/SP</span> · Registro, consulta, dashboard e administração · <strong>v1.3.0</strong></p>
       </div>
     </div>
 
@@ -48,6 +48,13 @@
         </div>
         <div id="aviso" class="aviso">
           ⚠ Não foi possível conectar ao servidor local SQLite. Abra o sistema executando o arquivo <strong>iniciar.bat</strong>.
+        </div>
+        <div id="plantaoBar" class="plantao-bar" style="display:none;">
+          <span id="plantaoBadge" class="plantao-badge">🪪 Plantão não iniciado</span>
+          <div class="plantao-acoes">
+            <button type="button" id="btnAbrirLoginPlantao" class="btn-backup secundario">🔑 Iniciar / Trocar Plantão</button>
+            <button type="button" id="btnSairPlantao" class="btn-backup secundario" style="display:none;">🚪 Sair do Plantão</button>
+          </div>
         </div>
       </div>
 
@@ -260,6 +267,7 @@
             <button type="button" data-subaba="cadastros" class="ativa">📋 Cadastros</button>
             <button type="button" data-subaba="estudo">📈 Área de Estudo &amp; Contabilidade</button>
             <button type="button" data-subaba="mwl">📡 Mini-RIS (Worklist)</button>
+            <button type="button" data-subaba="plantao">🪪 Plantão</button>
             <button type="button" data-subaba="encerrar">🗄️ Arquivo &amp; Limpeza</button>
           </div>
 
@@ -524,6 +532,65 @@
             </div>
           </div>
 
+          <!-- SUB-ABA: CONTROLE DE PLANTÃO E OPERADORES -->
+          <div id="subabaPlantao" class="subaba">
+            <div class="encerrar-box update-box" style="margin-bottom:16px;">
+              <h3>🪪 Login de Plantão &amp; Operadores (Opcional)</h3>
+              <p class="encerrar-dica">
+                <strong>Separação arquitetural UPA 24h:</strong> o profissional entra <strong>1 única vez no início do plantão</strong> (sem pedir senha a cada paciente).
+                Os equipamentos <strong>CR (Agfa)</strong> e <strong>DR (Vieworks VXvue)</strong> continuam consultando a Worklist DICOM automaticamente, sem exigir senha humana.
+              </p>
+              <form id="formPlantaoConfig" class="mwl-grid">
+                <div class="field">
+                  <label for="plantaoExigirLogin">Modo de Login na Agenda</label>
+                  <select id="plantaoExigirLogin">
+                    <option value="0">🔓 Desativado (estação livre · padrão)</option>
+                    <option value="1">🔒 Ativado (exige Login de Plantão)</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="plantaoDuracaoHoras">Duração da Sessão de Plantão</label>
+                  <select id="plantaoDuracaoHoras">
+                    <option value="24">24 horas (escala 24h)</option>
+                    <option value="12">12 horas (plantão diurno/noturno)</option>
+                    <option value="8">8 horas</option>
+                    <option value="6">6 horas</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="plantaoExigirAdminExcluir">Exclusão de Registros</label>
+                  <select id="plantaoExigirAdminExcluir">
+                    <option value="0">Operador logado pode excluir</option>
+                    <option value="1">🔒 Somente Administrador pode excluir</option>
+                  </select>
+                </div>
+                <div class="field" style="justify-content:flex-end;">
+                  <button type="submit" class="btn-update-aplicar" style="padding:11px 16px;">💾 Salvar Política de Plantão</button>
+                </div>
+              </form>
+            </div>
+
+            <div class="encerrar-box">
+              <h3>👥 Operadores Cadastrados (Técnicos &amp; Recepção)</h3>
+              <p class="encerrar-dica">
+                Cadastre pelo menos 1 operador ativo antes de ativar o Login de Plantão. Quando um <strong>Técnico</strong> entra no plantão, o nome dele já é pré-preenchido automaticamente nos registros e gravado na auditoria.
+              </p>
+              <form id="formNovoOperador" class="operador-form-grid">
+                <input id="opUsuario" type="text" placeholder="Usuário (ex: rachid)" maxlength="32" required>
+                <input id="opNome" type="text" placeholder="Nome completo (ex: RACHID)" maxlength="80" required>
+                <select id="opPerfil">
+                  <option value="TECNICO">Técnico em Radiologia</option>
+                  <option value="RECEPCAO">Recepção</option>
+                </select>
+                <input id="opSenha" type="password" placeholder="PIN / Senha (mín. 4)" minlength="4" required>
+                <button type="submit" class="btn-backup">＋ Adicionar</button>
+              </form>
+              <ul id="listaOperadores" class="cadastro-lista" style="margin-top:12px;">
+                <li class="cadastro-item inativo"><span>Nenhum operador cadastrado ainda.</span></li>
+              </ul>
+            </div>
+          </div>
+
           <!-- SUB-ABA: ENCERRAR / ARQUIVAR ANO -->
           <div id="subabaEncerrar" class="subaba">
             <!-- IDENTIDADE DA UNIDADE (WHITE-LABEL) -->
@@ -574,7 +641,7 @@
             <div class="encerrar-box update-box">
               <h3>🔄 Atualização do Sistema (GitHub)</h3>
               <p>
-                Versão instalada: <strong id="versaoInstaladaLabel">v1.2.2</strong> ·
+                Versão instalada: <strong id="versaoInstaladaLabel">v1.3.0</strong> ·
                 <span id="statusUpdateLabel" class="update-status">Clique em "Verificar atualização" para consultar o GitHub.</span>
               </p>
               <div id="notasUpdateBox" class="update-notas" style="display:none;"></div>
@@ -625,6 +692,31 @@
       </div>
 
       <div id="msg" class="msg"></div>
+    </div>
+  </div>
+
+  <!-- MODAL: LOGIN DE PLANTÃO (OPERADOR) -->
+  <div id="modalPlantao" class="modal-plantao" style="display:none;" role="dialog" aria-modal="true" aria-labelledby="modalPlantaoTitulo">
+    <div class="modal-plantao-card">
+      <h3 id="modalPlantaoTitulo">🪪 Início de Plantão — Identificação</h3>
+      <p class="encerrar-dica" style="margin-bottom:14px;">
+        Faça login uma única vez para o seu plantão. Os registros serão vinculados automaticamente ao seu usuário na auditoria.
+      </p>
+      <form id="formPlantaoLogin" class="modal-plantao-form">
+        <div class="field">
+          <label for="plantaoUsuarioInput">Usuário</label>
+          <input id="plantaoUsuarioInput" type="text" autocomplete="username" placeholder="Digite seu usuário" required>
+        </div>
+        <div class="field">
+          <label for="plantaoSenhaInput">PIN / Senha</label>
+          <input id="plantaoSenhaInput" type="password" autocomplete="current-password" placeholder="Digite seu PIN ou senha" required>
+        </div>
+        <div id="modalPlantaoErro" class="msg erro" style="margin-top:4px;display:none;"></div>
+        <div class="modal-plantao-acoes">
+          <button type="submit" class="btn-admin-entrar">🔓 Iniciar Plantão</button>
+          <button type="button" id="btnFecharModalPlantao" class="btn-backup secundario">Fechar</button>
+        </div>
+      </form>
     </div>
   </div>
 
