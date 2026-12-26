@@ -2,6 +2,12 @@ UPA 24 H - EUGÊNIO DE MELO — PREFEITURA DE SÃO JOSÉ DOS CAMPOS/SP
 Sistema Local Portátil de Registro de Radiologia (SQLite) — v1.2.0
 ==================================================================
 
+COMO INSTALAR DO ZERO (SEM PYTHON NO COMPUTADOR)
+------------------------------------------------
+1. Clique duas vezes em "instalar.bat".
+2. Ele baixa automaticamente o Python portátil + bibliotecas DICOM,
+   permite configurar o nome da sua unidade e cria o atalho na Área de Trabalho.
+
 COMO USAR
 ---------
 1. Clique duas vezes em "iniciar.bat".

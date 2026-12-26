@@ -79,22 +79,26 @@ Mantivemos a arquitetura intencionalmente enxuta para facilitar a manutenção e
 
 ---
 
-## Como Executar
+## Como Instalar e Executar
 
-### Em ambiente de desenvolvimento (Python 3.8+)
+### Instalação Automática em 1 Clique (Windows — Recomendado)
+Não precisa ter Python nem `pip` instalados no computador!
+
+1. Baixe o código (botão **Code → Download ZIP** ou a última [Release](https://github.com/hadelrachid/registro-pacientes/releases/latest)) e extraia a pasta.
+2. Dê duplo clique em **`instalar.bat`**.
+   * Ele baixa automaticamente o **Python 3.12 Embeddable (64-bit)**, instala **`pydicom`** e **`pynetdicom`** dentro da própria pasta `python/`, permite definir o **Nome da sua Unidade**, cria o **atalho com ícone de olho na Área de Trabalho** e já abre o sistema!
+3. **Para levar offline em pendrive** (para computadores da UPA sem internet): rode `instalar.bat` uma única vez em um PC com internet e copie a pasta inteira para o pendrive.
+
+*(Senha inicial do Admin: `1234` — altere no primeiro acesso.)*
+
+### Em ambiente de desenvolvimento (Linux / macOS / Windows com Python 3.8+)
 ```bash
 git clone https://github.com/hadelrachid/registro-pacientes.git
 cd registro-pacientes
 python -m pip install pydicom pynetdicom   # opcional: habilita o Mini-RIS DICOM
 python servidor.py
 ```
-Acesse `http://127.0.0.1:8080` (ou clique duas vezes em `iniciar.bat` no Windows).  
-*(Senha inicial do Admin: `1234` — altere no primeiro acesso.)*
-
-### Modo 100% Portátil (Windows sem Python instalado / Pendrive)
-1. Baixe o **Windows embeddable package (64-bit)** em [python.org](https://www.python.org/downloads/windows/) e extraia em `python/` na raiz do projeto.
-2. *(Opcional para Mini-RIS DICOM)* Instale `pydicom` e `pynetdicom` em `python/Lib/site-packages` e adicione `Lib\site-packages` ao arquivo `python3xx._pth`.
-3. Execute **`iniciar.bat`** — ou rode **`criar-atalho-area-de-trabalho.bat`** para criar um atalho na Área de Trabalho com o ícone `img/olho.ico`.
+Acesse `http://127.0.0.1:8080` (ou clique duas vezes em `iniciar.bat` no Windows; use `iniciar-rede.bat` se quiser liberar acesso na rede local).
 
 ---
 
