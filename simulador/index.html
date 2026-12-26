@@ -3,34 +3,46 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Simulador de Console DR (VXvue) &amp; CR (Agfa CR 15-X)</title>
+  <title>Simulador DR (Vieworks VXvue) &amp; CR (Agfa CR 15-X)</title>
   <style>
     * { box-sizing: border-box; }
     body {
-      margin: 0; padding: 20px; background: #0a1220; color: #e6edf3;
+      margin: 0; padding: 14px; background: #070d17; color: #e6edf3;
       font-family: 'Segoe UI', Roboto, Arial, sans-serif;
     }
     .wrap {
-      max-width: 1280px; margin: 0 auto; background: #132036;
+      max-width: 1400px; margin: 0 auto; background: #10192b;
       border: 2px solid #2f81f7; border-radius: 14px; overflow: hidden;
-      box-shadow: 0 12px 36px rgba(0,0,0,.55);
+      box-shadow: 0 14px 40px rgba(0,0,0,.65);
     }
     .top {
-      background: linear-gradient(135deg, #162640, #0d1729);
-      padding: 18px 24px; border-bottom: 1px solid #2a3b57;
-      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
+      background: linear-gradient(135deg, #162640, #0b1322);
+      padding: 14px 20px; border-bottom: 1px solid #2a3b57;
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
     }
-    .top h1 { margin: 0; font-size: 19px; color: #fff; }
-    .top p { margin: 3px 0 0; font-size: 12px; color: #93a4bd; }
+    .top h1 { margin: 0; font-size: 18px; color: #fff; }
+    .top p { margin: 2px 0 0; font-size: 12px; color: #93a4bd; }
+    .top-right { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .mode-tabs { display: flex; gap: 6px; }
+    .mode-tabs button {
+      padding: 7px 14px; border-radius: 999px; font-size: 12px; font-weight: 700;
+      background: #0f1a2b; color: #93a4bd; border: 1.5px solid #2a3b57; cursor: pointer;
+    }
+    .mode-tabs button.ativa { border-color: #e4be4a; color: #e4be4a; background: rgba(201,162,39,.14); }
     .badge {
       padding: 6px 12px; border-radius: 999px; font-size: 12px; font-weight: 700;
       border: 1.5px solid #2a3b57; background: #0f1a2b; color: #93a4bd;
     }
     .badge.ok { border-color: #3fb950; background: #12261e; color: #4ade80; }
     .badge.err { border-color: #f85149; background: #3a1618; color: #f87171; }
+
+    .tela-sim { display: none; }
+    .tela-sim.ativa { display: block; }
+
+    /* ===== WORKLIST SCREEN ===== */
     .bar {
-      padding: 14px 24px; background: #0f1a2b; border-bottom: 1px solid #2a3b57;
-      display: grid; grid-template-columns: 1.3fr 1fr .7fr .9fr .9fr auto auto; gap: 10px; align-items: end;
+      padding: 12px 20px; background: #0d1626; border-bottom: 1px solid #2a3b57;
+      display: grid; grid-template-columns: 1.3fr 1fr .65fr .85fr .85fr auto auto; gap: 10px; align-items: end;
     }
     label { display: block; font-size: 11px; color: #93a4bd; margin-bottom: 4px; text-transform: uppercase; }
     input, select {
@@ -39,45 +51,179 @@
     }
     button {
       padding: 9px 14px; border-radius: 8px; border: none; font-weight: 700; font-size: 13px;
-      cursor: pointer; transition: opacity .15s;
+      cursor: pointer; transition: opacity .15s, transform .1s;
     }
-    button:hover { opacity: .9; }
+    button:hover:not(:disabled) { opacity: .92; }
+    button:disabled { opacity: .45; cursor: not-allowed; }
     .btn-primary { background: #2f81f7; color: #fff; }
     .btn-gold { background: #c9a227; color: #111; }
     .btn-green { background: #2ea043; color: #fff; }
+    .btn-red { background: #d93025; color: #fff; }
     .btn-ghost { background: transparent; border: 1px solid #2a3b57; color: #e6edf3; }
-    .main {
-      display: grid; grid-template-columns: 1.4fr 1fr; gap: 18px; padding: 20px 24px;
-    }
+
+    .main { display: grid; grid-template-columns: 1.4fr 1fr; gap: 16px; padding: 18px 20px; }
     .panel {
-      background: #0f1a2b; border: 1px solid #2a3b57; border-radius: 10px; padding: 16px;
-      display: flex; flex-direction: column; gap: 12px;
+      background: #0d1626; border: 1px solid #2a3b57; border-radius: 10px; padding: 15px;
+      display: flex; flex-direction: column; gap: 10px;
     }
     .panel h2 { margin: 0; font-size: 15px; color: #e4be4a; display: flex; justify-content: space-between; align-items: center; }
     .busca-row { display: flex; gap: 8px; }
-    .table-wrap { overflow-x: auto; max-height: 440px; overflow-y: auto; border: 1px solid #2a3b57; border-radius: 8px; }
+    .table-wrap { overflow-x: auto; max-height: 430px; overflow-y: auto; border: 1px solid #2a3b57; border-radius: 8px; }
     table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
     th { background: #1c2c47; padding: 9px 8px; text-align: left; position: sticky; top: 0; }
     td { padding: 8px; border-bottom: 1px solid #22324d; }
     tbody tr { cursor: pointer; }
     tbody tr:hover { background: #1f3354; }
     tbody tr.sel { background: #26416b; outline: 1px solid #e4be4a; }
-    .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; }
     .form-grid .full { grid-column: 1 / -1; }
     .proto-pills { display: flex; flex-wrap: wrap; gap: 6px; }
     .pill {
-      padding: 5px 10px; border-radius: 999px; font-size: 12px; font-weight: 600;
+      padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 600;
       background: #1b3052; border: 1px solid #c9a227; color: #f3d678;
     }
     .status-msg {
-      padding: 10px 12px; border-radius: 8px; font-size: 12.5px;
+      padding: 9px 12px; border-radius: 8px; font-size: 12.5px;
       background: #16233a; border: 1px solid #2a3b57; color: #93a4bd;
     }
     .status-msg.ok { border-color: #3fb950; color: #4ade80; background: #12261e; }
     .status-msg.err { border-color: #f85149; color: #f87171; background: #3a1618; }
-    @media (max-width: 960px) {
+
+    /* ===== VXVUE EXPOSURE MODE ===== */
+    .vx-study-bar {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 8px 16px; background: #1a2230; border-bottom: 1px solid #2f3b4e; flex-wrap: wrap;
+    }
+    .vx-study-tab {
+      display: inline-flex; align-items: center; gap: 10px; padding: 6px 14px;
+      background: #2b3a52; border: 1px solid #e4be4a; border-radius: 8px; font-size: 13px; font-weight: 700;
+    }
+    .vx-tools-bar {
+      display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+      padding: 8px 16px; background: #121a28; border-bottom: 1px solid #25334a;
+    }
+    .vx-tools-bar button {
+      padding: 6px 10px; font-size: 12px; background: #1d2a40; color: #e6edf3;
+      border: 1px solid #30425f; border-radius: 6px;
+    }
+    .vx-tools-bar button.ativo { background: #2f81f7; border-color: #5ea0ff; color: #fff; }
+    .vx-detector-pill {
+      margin-left: auto; display: inline-flex; align-items: center; gap: 8px;
+      padding: 5px 12px; border-radius: 6px; font-size: 12px; font-weight: 700;
+      background: #12261e; border: 1px solid #3fb950; color: #4ade80;
+    }
+    .vx-detector-pill.busy { background: #3a2d12; border-color: #e4be4a; color: #f3d678; }
+
+    .vx-body {
+      display: grid; grid-template-columns: 270px 1fr 205px; min-height: 590px; background: #05080f;
+    }
+
+    /* Left: Detector, Size, Body Map, Generator */
+    .vx-left {
+      background: #141c2b; border-right: 1px solid #26344a; padding: 12px;
+      display: flex; flex-direction: column; gap: 12px;
+    }
+    .vx-sec-title {
+      font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .7px;
+      color: #8fb3e8; margin-bottom: 4px;
+    }
+    .vx-size-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; }
+    .vx-size-btn {
+      padding: 6px 4px; font-size: 11px; background: #1d283d; color: #b8c7dc;
+      border: 1px solid #2e3e59; border-radius: 6px; text-align: center;
+    }
+    .vx-size-btn.ativo { background: #c9a227; color: #111; border-color: #e4be4a; }
+
+    .vx-gen-box {
+      background: #0c1320; border: 1px solid #2a3b57; border-radius: 8px; padding: 10px;
+      display: grid; grid-template-columns: 1fr 1fr; gap: 8px;
+    }
+    .vx-gen-val { text-align: center; }
+    .vx-gen-val span { display: block; font-size: 10px; color: #8b949e; }
+    .vx-gen-val strong { font-size: 20px; color: #56d4dd; font-family: Consolas, monospace; }
+    .vx-gen-ctrl { display: flex; justify-content: center; gap: 4px; margin-top: 4px; }
+    .vx-gen-ctrl button { padding: 2px 8px; font-size: 12px; background: #1e2d45; color: #fff; border-radius: 4px; }
+
+    .vx-bodymap-wrap {
+      background: #0c1320; border: 1px solid #2a3b57; border-radius: 8px; padding: 8px;
+      display: grid; grid-template-columns: 1fr 64px; gap: 6px; align-items: center;
+    }
+    .vx-proj-col { display: flex; flex-direction: column; gap: 6px; }
+    .vx-proj-col button {
+      padding: 7px 4px; font-size: 11px; background: #1e2c44; color: #e6edf3;
+      border: 1px solid #30425f; border-radius: 6px;
+    }
+    .vx-proj-col button.ativo { background: #2f81f7; border-color: #5ea0ff; }
+    .body-zone { fill: #263959; stroke: #4c8bf5; stroke-width: 1.5; cursor: pointer; transition: fill .15s; }
+    .body-zone:hover, .body-zone.ativo { fill: #c9a227; stroke: #fff; }
+
+    /* Center: X-Ray Viewport */
+    .vx-center {
+      position: relative; background: #000; display: flex; align-items: center; justify-content: center;
+      overflow: hidden; min-height: 560px;
+    }
+    #xrayCanvas { max-width: 100%; max-height: 560px; display: block; }
+    .vx-overlay {
+      position: absolute; font-family: Consolas, monospace; font-size: 12px; color: #e6edf3;
+      text-shadow: 0 1px 3px #000; pointer-events: none; line-height: 1.4;
+    }
+    .vx-ov-tl { top: 12px; left: 14px; }
+    .vx-ov-tr { top: 12px; right: 14px; text-align: right; }
+    .vx-ov-bl { bottom: 12px; left: 14px; color: #93a4bd; }
+    .vx-ov-br { bottom: 12px; right: 14px; text-align: right; color: #93a4bd; }
+    .vx-ov-marker {
+      position: absolute; top: 50%; right: 26px; transform: translateY(-50%);
+      font-size: 32px; font-weight: 800; color: #e4be4a; text-shadow: 0 0 8px #000;
+      pointer-events: none; display: none;
+    }
+    .vx-acquire-overlay {
+      position: absolute; inset: 0; background: rgba(0,0,0,.78);
+      display: none; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
+      z-index: 5;
+    }
+    .vx-acquire-overlay.visivel { display: flex; }
+    .vx-spinner {
+      width: 68px; height: 68px; border-radius: 50%;
+      border: 6px dotted #4c8bf5; animation: spin 1.1s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .vx-preview-tag {
+      position: absolute; bottom: 26px; left: 50%; transform: translateX(-50%);
+      color: #4ade80; font-size: 18px; font-weight: 800; letter-spacing: 1px;
+      text-shadow: 0 1px 6px #000; display: none;
+    }
+
+    /* Right: Steps Thumbnail List */
+    .vx-right {
+      background: #141c2b; border-left: 1px solid #26344a; padding: 12px;
+      display: flex; flex-direction: column; gap: 10px;
+    }
+    .vx-steps-list {
+      display: flex; flex-direction: column; gap: 8px; flex: 1; overflow-y: auto; max-height: 410px;
+    }
+    .vx-step-card {
+      background: #0c1320; border: 1.5px solid #2a3b57; border-radius: 8px; padding: 8px;
+      cursor: pointer; display: flex; flex-direction: column; gap: 5px;
+    }
+    .vx-step-card.ativo { border-color: #e4be4a; background: #1a2840; }
+    .vx-step-card.exposto { border-color: #3fb950; }
+    .vx-step-thumb {
+      height: 66px; background: #000; border-radius: 5px; display: flex; align-items: center;
+      justify-content: center; font-size: 11px; color: #6e7f99; overflow: hidden;
+    }
+    .vx-step-thumb img { width: 100%; height: 100%; object-fit: contain; }
+    .vx-step-name { font-size: 11.5px; font-weight: 700; color: #e6edf3; display: flex; justify-content: space-between; }
+
+    .btn-expose {
+      width: 100%; padding: 14px 10px; font-size: 14px; font-weight: 800;
+      background: linear-gradient(135deg, #d99b00, #f0b90b); color: #111;
+      border-radius: 10px; box-shadow: 0 0 16px rgba(240,185,11,.35);
+    }
+
+    @media (max-width: 1020px) {
       .bar { grid-template-columns: 1fr 1fr; }
       .main { grid-template-columns: 1fr; }
+      .vx-body { grid-template-columns: 1fr; }
     }
   </style>
 </head>
@@ -85,128 +231,225 @@
   <div class="wrap">
     <div class="top">
       <div>
-        <h1>🖥️ Simulador de Console DR (Vieworks VXvue) &amp; CR (Agfa CR 15-X)</h1>
-        <p>Cliente DICOM Worklist real (C-ECHO + C-FIND) · Escuta C-ECHO local na porta <strong id="lblDicomListen">11112</strong> para o Diagnóstico do Admin</p>
+        <h1>🖥️ Simulador DR (Vieworks VXvue) &amp; CR (Agfa CR 15-X)</h1>
+        <p>Cliente DICOM Worklist real (C-ECHO + C-FIND) + Modo Exposure · Escuta C-ECHO local na porta <strong id="lblDicomListen">11112</strong></p>
       </div>
-      <span id="badgeConn" class="badge">⚪ Aguardando consulta Worklist</span>
+      <div class="top-right">
+        <div class="mode-tabs">
+          <button type="button" id="tabWorklist" class="ativa">📋 Worklist (Scheduled)</button>
+          <button type="button" id="tabExposure" disabled>☢️ Modo Exposure (DR)</button>
+        </div>
+        <span id="badgeConn" class="badge">⚪ Aguardando consulta</span>
+      </div>
     </div>
 
-    <div class="bar">
-      <div>
-        <label for="perfilConsole">Equipamento Simulado</label>
-        <select id="perfilConsole">
-          <option value="VXVUE|DX">Vieworks VXvue (DR — Modality DX)</option>
-          <option value="AGFA_CR15|CR">Agfa CR 15-X / Agfa NX (Modality CR)</option>
-          <option value="AGFA_CR15|">Agfa CR 15-X (consulta SEM Modality)</option>
-        </select>
-      </div>
-      <div>
-        <label for="mwlHost">IP do Mini-RIS</label>
-        <input id="mwlHost" value="127.0.0.1">
-      </div>
-      <div>
-        <label for="mwlPorta">Porta</label>
-        <input id="mwlPorta" type="number" value="4006">
-      </div>
-      <div>
-        <label for="calledAet">Called AE (RIS)</label>
-        <input id="calledAet" value="UPAMWL">
-      </div>
-      <div>
-        <label for="autoRefresh">Auto-Refresh</label>
-        <select id="autoRefresh">
-          <option value="0">Desligado</option>
-          <option value="10">A cada 10s</option>
-          <option value="30">A cada 30s</option>
-        </select>
-      </div>
-      <button id="btnConsultar" class="btn-primary" type="button">🔄 Consultar Worklist</button>
-      <button id="btnEstresse" class="btn-gold" type="button" title="Dispara 20 consultas simultâneas DR + CR">⚡ Estresse (20x)</button>
-    </div>
-
-    <div class="main">
-      <!-- ESQUERDA: WORKLIST (SCHEDULED) -->
-      <div class="panel">
-        <h2>
-          <span>📋 Scheduled — Worklist DICOM</span>
-          <small id="lblTotal" style="font-size:12px;color:#93a4bd;">0 paciente(s)</small>
-        </h2>
-        <div class="busca-row">
-          <input id="filtroNome" placeholder="Filtro DICOM PatientName (ex: MARIA^*)">
-          <input id="filtroPid" placeholder="PatientID / FAA" style="max-width:170px;">
+    <!-- ==================== TELA 1: WORKLIST ==================== -->
+    <div id="telaWorklist" class="tela-sim ativa">
+      <div class="bar">
+        <div>
+          <label for="perfilConsole">Equipamento Simulado</label>
+          <select id="perfilConsole">
+            <option value="VXVUE|DX">Vieworks VXvue (DR — Modality DX)</option>
+            <option value="AGFA_CR15|CR">Agfa CR 15-X / Agfa NX (Modality CR)</option>
+            <option value="AGFA_CR15|">Agfa CR 15-X (consulta SEM Modality)</option>
+          </select>
         </div>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>ID (FAA)</th><th>Paciente</th><th>Accession</th><th>Mod.</th><th>Exames</th>
-              </tr>
-            </thead>
-            <tbody id="tbodyWorklist">
-              <tr><td colspan="5" style="text-align:center;color:#93a4bd;padding:24px;">Clique em <strong>Consultar Worklist</strong> para puxar pacientes do Mini-RIS.</td></tr>
-            </tbody>
-          </table>
+        <div>
+          <label for="mwlHost">IP do Mini-RIS</label>
+          <input id="mwlHost" value="127.0.0.1">
         </div>
-        <div id="statusBox" class="status-msg">Pronto para consultar o Mini-RIS via protocolo DICOM C-FIND.</div>
+        <div>
+          <label for="mwlPorta">Porta</label>
+          <input id="mwlPorta" type="number" value="4006">
+        </div>
+        <div>
+          <label for="calledAet">Called AE (RIS)</label>
+          <input id="calledAet" value="UPAMWL">
+        </div>
+        <div>
+          <label for="autoRefresh">Auto-Refresh</label>
+          <select id="autoRefresh">
+            <option value="0">Desligado</option>
+            <option value="10">A cada 10s</option>
+            <option value="30">A cada 30s</option>
+          </select>
+        </div>
+        <button id="btnConsultar" class="btn-primary" type="button">🔄 Consultar Worklist</button>
+        <button id="btnEstresse" class="btn-gold" type="button" title="Dispara 20 consultas simultâneas DR + CR">⚡ Estresse (20x)</button>
       </div>
 
-      <!-- DIREITA: JANELA DE REGISTRO DO ESTUDO (PREENCHIDA AUTOMATICAMENTE) -->
-      <div class="panel">
-        <h2>
-          <span>🩻 Janela de Registro / Exposição</span>
-          <span id="lblModSel" class="badge" style="padding:3px 9px;font-size:11px;">—</span>
-        </h2>
-        <div class="form-grid">
-          <div class="full">
-            <label>Patient Name (0010,0010)</label>
-            <input id="fNome" readonly placeholder="Clique em um paciente na Worklist...">
+      <div class="main">
+        <div class="panel">
+          <h2>
+            <span>📋 Scheduled — Worklist DICOM</span>
+            <small id="lblTotal" style="font-size:12px;color:#93a4bd;">0 paciente(s)</small>
+          </h2>
+          <div class="busca-row">
+            <input id="filtroNome" placeholder="Filtro DICOM PatientName (ex: MARIA^*)">
+            <input id="filtroPid" placeholder="PatientID / FAA" style="max-width:170px;">
           </div>
-          <div>
-            <label>Patient ID / FAA (0010,0020)</label>
-            <input id="fPid" readonly>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>ID (FAA)</th><th>Paciente</th><th>Accession</th><th>Mod.</th><th>Exames</th>
+                </tr>
+              </thead>
+              <tbody id="tbodyWorklist">
+                <tr><td colspan="5" style="text-align:center;color:#93a4bd;padding:24px;">Clique em <strong>Consultar Worklist</strong> para puxar pacientes do Mini-RIS.</td></tr>
+              </tbody>
+            </table>
           </div>
-          <div>
-            <label>Accession Number (0008,0050)</label>
-            <input id="fAcc" readonly>
-          </div>
-          <div>
-            <label>Birth Date (0010,0030)</label>
-            <input id="fNasc" readonly>
-          </div>
-          <div>
-            <label>Sex (0010,0040)</label>
-            <input id="fSexo" readonly>
-          </div>
-          <div>
-            <label>Referring Physician (0008,0090)</label>
-            <input id="fMedico" readonly>
-          </div>
-          <div>
-            <label>Operator / Técnico (0008,1070)</label>
-            <input id="fOperador" readonly>
-          </div>
-          <div>
-            <label>Clínica / Comments (0010,4000)</label>
-            <input id="fClinica" readonly>
-          </div>
-          <div>
-            <label>Station AET / Status SPS</label>
-            <input id="fStation" readonly>
-          </div>
-          <div class="full">
-            <label>StudyInstanceUID (0020,000D)</label>
-            <input id="fUid" readonly style="font-family:Consolas,monospace;font-size:11px;">
-          </div>
-          <div class="full">
-            <label>Protocolos / Exames recebidos (ScheduledProtocolCodeSequence)</label>
-            <div id="fProtocolos" class="proto-pills">
-              <span style="font-size:12px;color:#93a4bd;">Nenhum estudo selecionado</span>
+          <div id="statusBox" class="status-msg">Pronto para consultar o Mini-RIS via protocolo DICOM C-FIND.</div>
+        </div>
+
+        <div class="panel">
+          <h2>
+            <span>🩻 Prescrição Recebida (DICOM)</span>
+            <span id="lblModSel" class="badge" style="padding:3px 9px;font-size:11px;">—</span>
+          </h2>
+          <div class="form-grid">
+            <div class="full"><label>Patient Name (0010,0010)</label><input id="fNome" readonly placeholder="Clique em um paciente na Worklist..."></div>
+            <div><label>Patient ID / FAA (0010,0020)</label><input id="fPid" readonly></div>
+            <div><label>Accession Number (0008,0050)</label><input id="fAcc" readonly></div>
+            <div><label>Birth Date (0010,0030)</label><input id="fNasc" readonly></div>
+            <div><label>Sex (0010,0040)</label><input id="fSexo" readonly></div>
+            <div><label>Referring Physician (0008,0090)</label><input id="fMedico" readonly></div>
+            <div><label>Operator / Técnico (0008,1070)</label><input id="fOperador" readonly></div>
+            <div><label>Clínica / Comments (0010,4000)</label><input id="fClinica" readonly></div>
+            <div><label>Station AET / Status SPS</label><input id="fStation" readonly></div>
+            <div class="full"><label>StudyInstanceUID (0020,000D)</label><input id="fUid" readonly style="font-family:Consolas,monospace;font-size:11px;"></div>
+            <div class="full">
+              <label>Protocolos / Exames (ScheduledProtocolCodeSequence)</label>
+              <div id="fProtocolos" class="proto-pills"><span style="font-size:12px;color:#93a4bd;">Nenhum estudo selecionado</span></div>
             </div>
           </div>
+          <div style="display:flex;gap:8px;margin-top:4px;">
+            <button id="btnSimularDisparo" class="btn-green" type="button" style="flex:1;" disabled>▶ Iniciar Exposição (Start Study)</button>
+            <button id="btnLimparSel" class="btn-ghost" type="button">Limpar</button>
+          </div>
         </div>
-        <div style="display:flex;gap:8px;margin-top:4px;">
-          <button id="btnSimularDisparo" class="btn-green" type="button" style="flex:1;" disabled>▶ Simular Início de Exposição (Start Study)</button>
-          <button id="btnLimparSel" class="btn-ghost" type="button">Limpar</button>
+      </div>
+    </div>
+
+    <!-- ==================== TELA 2: VXVUE MODO EXPOSURE ==================== -->
+    <div id="telaExposure" class="tela-sim">
+      <div class="vx-study-bar">
+        <div class="vx-study-tab">
+          <span>🩻</span>
+          <span id="vxTabNome">PACIENTE</span>
+          <small id="vxTabId" style="color:#93a4bd;">ID —</small>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button type="button" id="btnVxConcluir" class="btn-green">✅ Concluir Estudo (Enviar PACS)</button>
+          <button type="button" id="btnVxVoltar" class="btn-ghost">↩ Voltar à Worklist</button>
+        </div>
+      </div>
+
+      <div class="vx-tools-bar">
+        <button type="button" id="toolContrastPlus" title="Aumentar contraste">◑ Contraste +</button>
+        <button type="button" id="toolContrastMinus" title="Reduzir contraste">◐ Contraste -</button>
+        <button type="button" id="toolInvert" title="Inverter negativo/positivo">⇄ Inverter</button>
+        <button type="button" id="toolFlip" title="Espelhar horizontalmente">⇆ Espelhar H</button>
+        <button type="button" id="toolRotate" title="Rotacionar 90°">↻ Girar 90°</button>
+        <button type="button" id="toolMarker" title="Mostrar/ocultar marcador anatômico D/E">🏷️ Marcador D/E</button>
+        <button type="button" id="toolZoomIn">🔍+</button>
+        <button type="button" id="toolZoomOut">🔍-</button>
+        <button type="button" id="toolReset">↺ Reset</button>
+        <button type="button" id="toolReject" class="btn-red" style="background:#5a1d1d;border-color:#f85149;">✕ Rejeitar</button>
+        <span id="vxDetectorStatus" class="vx-detector-pill">🟢 Detector 17×17" READY · 🔋 96% · 📶 Wi-Fi</span>
+      </div>
+
+      <div class="vx-body">
+        <!-- ESQUERDA: TAMANHO, GERADOR E MAPA ANATÔMICO -->
+        <div class="vx-left">
+          <div>
+            <div class="vx-sec-title">1. Detector &amp; Porte do Paciente</div>
+            <div class="vx-size-row" id="vxSizeGroup">
+              <button type="button" class="vx-size-btn" data-size="PED">👶 Ped.</button>
+              <button type="button" class="vx-size-btn" data-size="P">P</button>
+              <button type="button" class="vx-size-btn ativo" data-size="M">M</button>
+              <button type="button" class="vx-size-btn" data-size="G">G</button>
+            </div>
+          </div>
+
+          <div>
+            <div class="vx-sec-title">2. Gerador de Raios-X (APR)</div>
+            <div class="vx-gen-box">
+              <div class="vx-gen-val">
+                <span>kVp</span>
+                <strong id="genKvp">110</strong>
+                <div class="vx-gen-ctrl">
+                  <button type="button" data-gen="kvp" data-delta="-2">-</button>
+                  <button type="button" data-gen="kvp" data-delta="2">+</button>
+                </div>
+              </div>
+              <div class="vx-gen-val">
+                <span>mAs</span>
+                <strong id="genMas">4.0</strong>
+                <div class="vx-gen-ctrl">
+                  <button type="button" data-gen="mas" data-delta="-0.5">-</button>
+                  <button type="button" data-gen="mas" data-delta="0.5">+</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div>
+            <div class="vx-sec-title">3. Mapa Anatômico (+ Adicionar Etapa)</div>
+            <div class="vx-bodymap-wrap">
+              <svg viewBox="0 0 120 220" width="100%" height="215">
+                <!-- Crânio -->
+                <circle class="body-zone" data-part="CRÂNIO" cx="60" cy="24" r="16"><title>Crânio</title></circle>
+                <!-- Tórax -->
+                <rect class="body-zone ativo" data-part="TÓRAX" x="34" y="46" width="52" height="44" rx="10"><title>Tórax</title></rect>
+                <!-- Ombros/Braços -->
+                <rect class="body-zone" data-part="OMBRO" x="14" y="48" width="16" height="48" rx="7"><title>Ombro / Braço</title></rect>
+                <rect class="body-zone" data-part="MÃO" x="90" y="48" width="16" height="48" rx="7"><title>Mão / Punho</title></rect>
+                <!-- Abdome -->
+                <rect class="body-zone" data-part="ABDOME" x="36" y="92" width="48" height="28" rx="6"><title>Abdome</title></rect>
+                <!-- Bacia -->
+                <rect class="body-zone" data-part="BACIA" x="33" y="122" width="54" height="24" rx="8"><title>Bacia / Pelve</title></rect>
+                <!-- Pernas/Joelho -->
+                <rect class="body-zone" data-part="JOELHO" x="36" y="149" width="20" height="46" rx="7"><title>Joelho / Fêmur</title></rect>
+                <rect class="body-zone" data-part="TORNOZELO" x="64" y="149" width="20" height="46" rx="7"><title>Tornozelo / Pé</title></rect>
+              </svg>
+              <div class="vx-proj-col" id="vxProjGroup">
+                <button type="button" class="ativo" data-proj="PA">PA</button>
+                <button type="button" data-proj="AP">AP</button>
+                <button type="button" data-proj="LAT">LAT</button>
+                <button type="button" data-proj="OBL">OBL</button>
+                <button type="button" id="btnAddStep" style="background:#2ea043;border-color:#3fb950;margin-top:6px;">＋ Step</button>
+              </div>
+            </div>
+          </div>
+
+          <button type="button" id="btnDispararXray" class="btn-expose">☢️ DISPARAR EXPOSIÇÃO</button>
+        </div>
+
+        <!-- CENTRO: VIEWPORT DE RADIOGRAFIA -->
+        <div class="vx-center">
+          <canvas id="xrayCanvas" width="640" height="560"></canvas>
+
+          <div class="vx-overlay vx-ov-tl" id="ovTopLeft"></div>
+          <div class="vx-overlay vx-ov-tr" id="ovTopRight"></div>
+          <div class="vx-overlay vx-ov-bl" id="ovBotLeft"></div>
+          <div class="vx-overlay vx-ov-br" id="ovBotRight"></div>
+          <div class="vx-ov-marker" id="ovMarker">D</div>
+          <div class="vx-preview-tag" id="vxPreviewTag">Preview</div>
+
+          <div class="vx-acquire-overlay" id="vxAcquireOverlay">
+            <div class="vx-spinner"></div>
+            <strong id="vxAcqTitle" style="font-size:17px;color:#fff;">Ready...</strong>
+            <span id="vxAcqSub" style="font-size:13px;color:#56d4dd;font-family:Consolas,monospace;">Acquiring image... 0%</span>
+          </div>
+        </div>
+
+        <!-- DIREITA: LISTA DE ETAPAS (STEPS DO WORKLIST) -->
+        <div class="vx-right">
+          <div class="vx-sec-title">Etapas do Estudo (<span id="vxStepCount">0</span>)</div>
+          <div class="vx-steps-list" id="vxStepsList"></div>
+          <div id="vxExpLog" class="status-msg" style="font-size:11.5px;">Selecione uma etapa e pressione <strong>DISPARAR EXPOSIÇÃO</strong>.</div>
         </div>
       </div>
     </div>
@@ -215,20 +458,38 @@
   <script>
     let listaAtual = [];
     let selecionadoIdx = -1;
+    let estudoAtivo = null;
+    let etapasEstudo = [];
+    let etapaAtivaIdx = 0;
     let timerAuto = null;
+    let parteMapaSel = 'TÓRAX';
+    let projMapaSel = 'PA';
+    let portePaciente = 'M';
+    let kvp = 110;
+    let mas = 4.0;
+    let imgState = { contrast: 1.0, invert: false, flip: false, rotate: 0, zoom: 1.0, marker: true };
 
     function esc(v) {
       return String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
     }
 
+    function trocarTelaSim(modo) {
+      document.getElementById('telaWorklist').classList.toggle('ativa', modo === 'worklist');
+      document.getElementById('telaExposure').classList.toggle('ativa', modo === 'exposure');
+      document.getElementById('tabWorklist').classList.toggle('ativa', modo === 'worklist');
+      document.getElementById('tabExposure').classList.toggle('ativa', modo === 'exposure');
+    }
+    document.getElementById('tabWorklist').addEventListener('click', () => trocarTelaSim('worklist'));
+    document.getElementById('tabExposure').addEventListener('click', () => { if (estudoAtivo) trocarTelaSim('exposure'); });
+
+    /* ==================== WORKLIST ==================== */
     function getParams() {
       const [calling_aet, modalidade] = document.getElementById('perfilConsole').value.split('|');
       return {
         host: document.getElementById('mwlHost').value.trim(),
         porta: Number(document.getElementById('mwlPorta').value),
         called_aet: document.getElementById('calledAet').value.trim(),
-        calling_aet,
-        modalidade,
+        calling_aet, modalidade,
         nome: document.getElementById('filtroNome').value.trim(),
         pid: document.getElementById('filtroPid').value.trim()
       };
@@ -245,16 +506,12 @@
       const params = getParams();
       badge.className = 'badge';
       badge.textContent = '⏳ Consultando C-FIND...';
-
       try {
         const res = await fetch('/api/sim/worklist', {
-          method: 'POST',
-          headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify(params)
+          method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(params)
         });
         const data = await res.json();
         if (!res.ok || !data.ok) throw new Error(data.erro || 'Falha DICOM');
-
         listaAtual = data.itens || [];
         badge.className = 'badge ok';
         badge.textContent = `🟢 Conectado (${params.calling_aet} · ${data.ms} ms)`;
@@ -301,7 +558,6 @@
       document.getElementById('lblModSel').textContent = `${item.modality} · ${item.sps_count} SPS`;
       document.getElementById('lblModSel').className = 'badge ok';
       document.getElementById('btnSimularDisparo').disabled = false;
-
       const pills = (item.protocol_codes || []).map(c =>
         `<span class="pill">${esc(c.meaning)} <small style="opacity:.75;">[${esc(c.code)}]</small></span>`
       ).join('');
@@ -312,24 +568,15 @@
       const tr = e.target.closest('tr[data-idx]');
       if (!tr) return;
       selecionadoIdx = Number(tr.dataset.idx);
-      const item = listaAtual[selecionadoIdx];
-      if (item) {
-        preencherJanelaRegistro(item);
+      if (listaAtual[selecionadoIdx]) {
+        preencherJanelaRegistro(listaAtual[selecionadoIdx]);
         renderTabela();
       }
     });
 
-    document.getElementById('btnSimularDisparo').addEventListener('click', () => {
-      if (selecionadoIdx < 0 || !listaAtual[selecionadoIdx]) return;
-      const item = listaAtual[selecionadoIdx];
-      setStatus(`✅ Exposição simulada iniciada para ${item.patient_name} (FAA ${item.patient_id} · ${item.modality} · ${item.description})!`, 'ok');
-    });
-
     document.getElementById('btnLimparSel').addEventListener('click', () => {
       selecionadoIdx = -1;
-      ['fNome','fPid','fAcc','fNasc','fSexo','fMedico','fOperador','fClinica','fStation','fUid'].forEach(id => {
-        document.getElementById(id).value = '';
-      });
+      ['fNome','fPid','fAcc','fNasc','fSexo','fMedico','fOperador','fClinica','fStation','fUid'].forEach(id => document.getElementById(id).value = '');
       document.getElementById('fProtocolos').innerHTML = '<span style="font-size:12px;color:#93a4bd;">Nenhum estudo selecionado</span>';
       document.getElementById('lblModSel').textContent = '—';
       document.getElementById('lblModSel').className = 'badge';
@@ -339,37 +586,350 @@
 
     document.getElementById('btnConsultar').addEventListener('click', consultarWorklist);
     document.getElementById('perfilConsole').addEventListener('change', consultarWorklist);
-
-    document.getElementById('btnEstresse').addEventListener('click', async () => {
-      const btn = document.getElementById('btnEstresse');
-      btn.disabled = true;
-      btn.textContent = '⏳ Testando...';
-      setStatus('Disparando 20 consultas simultâneas (DR VXvue + CR Agfa)...');
-      try {
-        const params = getParams();
-        const res = await fetch('/api/sim/estresse', {
-          method: 'POST',
-          headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({ host: params.host, porta: params.porta, called_aet: params.called_aet, n: 20 })
-        });
-        const d = await res.json();
-        setStatus(
-          `Estresse concluído: ${d.sucesso}/${d.total} sucesso · Média ${d.media_ms} ms · Pico ${d.pico_ms} ms · Total ${d.duracao_ms} ms` +
-          (d.primeiro_erro ? ' · Erro: ' + d.primeiro_erro : ''),
-          d.ok ? 'ok' : 'err'
-        );
-      } catch (err) {
-        setStatus('Erro no teste de estresse: ' + err.message, 'err');
-      } finally {
-        btn.disabled = false;
-        btn.textContent = '⚡ Estresse (20x)';
-      }
-    });
-
     document.getElementById('autoRefresh').addEventListener('change', (e) => {
       if (timerAuto) { clearInterval(timerAuto); timerAuto = null; }
       const seg = Number(e.target.value);
       if (seg > 0) timerAuto = setInterval(consultarWorklist, seg * 1000);
+    });
+
+    document.getElementById('btnEstresse').addEventListener('click', async () => {
+      const btn = document.getElementById('btnEstresse');
+      btn.disabled = true; btn.textContent = '⏳ Testando...';
+      setStatus('Disparando 20 consultas simultâneas (DR VXvue + CR Agfa)...');
+      try {
+        const params = getParams();
+        const res = await fetch('/api/sim/estresse', {
+          method: 'POST', headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({ host: params.host, porta: params.porta, called_aet: params.called_aet, n: 20 })
+        });
+        const d = await res.json();
+        setStatus(`Estresse: ${d.sucesso}/${d.total} sucesso · Média ${d.media_ms} ms · Pico ${d.pico_ms} ms · Total ${d.duracao_ms} ms`, d.ok ? 'ok' : 'err');
+      } catch (err) {
+        setStatus('Erro no estresse: ' + err.message, 'err');
+      } finally {
+        btn.disabled = false; btn.textContent = '⚡ Estresse (20x)';
+      }
+    });
+
+    /* ==================== VXVUE MODO EXPOSURE ==================== */
+    function aprParaExame(nomeExame, porte) {
+      const n = String(nomeExame || '').toUpperCase();
+      let baseKvp = 75, baseMas = 8.0;
+      if (n.includes('TÓRAX') || n.includes('TORAX') || n.includes('CHEST')) { baseKvp = 110; baseMas = 4.0; }
+      else if (n.includes('ABDOME')) { baseKvp = 80; baseMas = 20.0; }
+      else if (n.includes('BACIA') || n.includes('PELV')) { baseKvp = 82; baseMas = 25.0; }
+      else if (n.includes('CRÂNIO') || n.includes('CRANIO')) { baseKvp = 76; baseMas = 16.0; }
+      else if (n.includes('MÃO') || n.includes('MAO') || n.includes('PUNHO')) { baseKvp = 52; baseMas = 2.5; }
+      else if (n.includes('JOELHO') || n.includes('TORNOZELO')) { baseKvp = 62; baseMas = 6.0; }
+
+      const mult = { PED: 0.55, P: 0.85, M: 1.0, G: 1.3 }[porte] || 1.0;
+      return {
+        kvp: Math.max(40, Math.min(140, Math.round(baseKvp * (porte === 'PED' ? 0.72 : (porte === 'G' ? 1.06 : 1.0))))),
+        mas: Math.max(1.0, Number((baseMas * mult).toFixed(1)))
+      };
+    }
+
+    function abrirModoExposure(item) {
+      estudoAtivo = item;
+      const listaProto = (item.protocol_codes && item.protocol_codes.length)
+        ? item.protocol_codes.map(c => c.meaning || c.code)
+        : String(item.description || 'TÓRAX PA').split(/[,;]/).map(s => s.trim()).filter(Boolean);
+
+      etapasEstudo = listaProto.map((nome, i) => ({
+        id: i + 1, nome, exposto: false, thumbUrl: '', exi: 0, dap: 0, kvp: 0, mas: 0
+      }));
+      etapaAtivaIdx = 0;
+
+      // Pré-seleciona porte Pediatria automaticamente se a clínica for PEDIATRIA
+      portePaciente = String(item.comments || '').toUpperCase().includes('PEDIATR') ? 'PED' : 'M';
+      document.querySelectorAll('#vxSizeGroup button').forEach(b => b.classList.toggle('ativo', b.dataset.size === portePaciente));
+
+      document.getElementById('vxTabNome').textContent = item.patient_name;
+      document.getElementById('vxTabId').textContent = `ID: ${item.patient_id} · Acc: ${item.accession}`;
+      document.getElementById('tabExposure').disabled = false;
+
+      selecionarEtapa(0);
+      trocarTelaSim('exposure');
+    }
+
+    document.getElementById('btnSimularDisparo').addEventListener('click', () => {
+      if (selecionadoIdx >= 0 && listaAtual[selecionadoIdx]) abrirModoExposure(listaAtual[selecionadoIdx]);
+    });
+
+    function selecionarEtapa(idx) {
+      etapaAtivaIdx = idx;
+      const st = etapasEstudo[idx];
+      if (!st) return;
+      const apr = aprParaExame(st.nome, portePaciente);
+      kvp = st.exposto ? st.kvp : apr.kvp;
+      mas = st.exposto ? st.mas : apr.mas;
+      document.getElementById('genKvp').textContent = kvp;
+      document.getElementById('genMas').textContent = mas.toFixed(1);
+      imgState = { contrast: 1.0, invert: false, flip: false, rotate: 0, zoom: 1.0, marker: true };
+      renderEtapasLista();
+      desenharViewport();
+    }
+
+    function renderEtapasLista() {
+      document.getElementById('vxStepCount').textContent = etapasEstudo.length;
+      const cont = document.getElementById('vxStepsList');
+      cont.innerHTML = etapasEstudo.map((st, idx) => `
+        <div class="vx-step-card ${idx === etapaAtivaIdx ? 'ativo' : ''} ${st.exposto ? 'exposto' : ''}" data-step-idx="${idx}">
+          <div class="vx-step-thumb">
+            ${st.exposto && st.thumbUrl ? `<img src="${st.thumbUrl}" alt="${esc(st.nome)}">` : '<span>Aguardando disparo</span>'}
+          </div>
+          <div class="vx-step-name">
+            <span>${esc(st.nome)}</span>
+            <span>${st.exposto ? '✅' : '⏳'}</span>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    document.getElementById('vxStepsList').addEventListener('click', (e) => {
+      const card = e.target.closest('.vx-step-card[data-step-idx]');
+      if (!card) return;
+      selecionarEtapa(Number(card.dataset.stepIdx));
+    });
+
+    function atualizarOverlays() {
+      const st = etapasEstudo[etapaAtivaIdx];
+      if (!estudoAtivo || !st) return;
+      document.getElementById('ovTopLeft').innerHTML =
+        `ID: ${esc(estudoAtivo.patient_id)}<br>Name: ${esc(estudoAtivo.patient_name)}<br>` +
+        `Birth: ${esc(estudoAtivo.birth_date || '—')} · Sex: ${esc(estudoAtivo.sex || '—')}<br>Acc. No: ${esc(estudoAtivo.accession)}`;
+      document.getElementById('ovTopRight').innerHTML =
+        `Step: <strong>${esc(st.nome)}</strong><br>Mod: ${esc(estudoAtivo.modality)} · ${kvp} kVp / ${mas.toFixed(1)} mAs<br>` +
+        (st.exposto ? `EXI: ${st.exi} · DAP: ${st.dap} dGy·cm²` : 'Status: READY');
+      document.getElementById('ovBotLeft').innerHTML =
+        `${esc(estudoAtivo.institution || 'UPA 24 H - EUGENIO DE MELO')}<br>Clínica: ${esc(estudoAtivo.comments || '—')}`;
+      document.getElementById('ovBotRight').innerHTML =
+        `Ref. Phys.: ${esc(estudoAtivo.referring_physician || '—')}<br>Operator: ${esc(estudoAtivo.operator || '—')}`;
+      document.getElementById('ovMarker').style.display = (st.exposto && imgState.marker) ? 'block' : 'none';
+    }
+
+    function desenharAnatomiaSintetica(ctx, w, h, nomeExame) {
+      const n = String(nomeExame || '').toUpperCase();
+      ctx.fillStyle = '#060606';
+      ctx.fillRect(0, 0, w, h);
+
+      // Colimação suave
+      const gradBg = ctx.createRadialGradient(w/2, h/2, 40, w/2, h/2, w*0.58);
+      gradBg.addColorStop(0, '#1d1d1d');
+      gradBg.addColorStop(1, '#040404');
+      ctx.fillStyle = gradBg;
+      ctx.fillRect(40, 20, w - 80, h - 40);
+
+      if (n.includes('TÓRAX') || n.includes('TORAX') || n.includes('CHEST')) {
+        // Campos pulmonares escuros (ar)
+        ctx.fillStyle = '#090909';
+        ctx.beginPath(); ctx.ellipse(w*0.37, h*0.48, 86, 155, -0.08, 0, Math.PI*2); ctx.fill();
+        ctx.beginPath(); ctx.ellipse(w*0.63, h*0.48, 86, 155, 0.08, 0, Math.PI*2); ctx.fill();
+        // Coluna vertebral (branca/radiopaca)
+        ctx.fillStyle = 'rgba(225,225,225,0.45)';
+        ctx.fillRect(w*0.465, h*0.14, w*0.07, h*0.72);
+        // Silhueta cardíaca
+        ctx.fillStyle = 'rgba(215,215,215,0.62)';
+        ctx.beginPath(); ctx.ellipse(w*0.55, h*0.58, 62, 74, 0.25, 0, Math.PI*2); ctx.fill();
+        // Arcos costais
+        ctx.strokeStyle = 'rgba(210,210,210,0.34)';
+        ctx.lineWidth = 8;
+        for (let i = 0; i < 8; i++) {
+          const y = h * (0.24 + i * 0.068);
+          ctx.beginPath(); ctx.arc(w*0.5, y + 20, 145 - Math.abs(i-3)*7, Math.PI*1.12, Math.PI*1.88); ctx.stroke();
+        }
+        // Clavículas
+        ctx.strokeStyle = 'rgba(240,240,240,0.65)';
+        ctx.lineWidth = 10;
+        ctx.beginPath(); ctx.moveTo(w*0.46, h*0.20); ctx.quadraticCurveTo(w*0.33, h*0.17, w*0.20, h*0.23); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(w*0.54, h*0.20); ctx.quadraticCurveTo(w*0.67, h*0.17, w*0.80, h*0.23); ctx.stroke();
+        // Cúpulas diafragmáticas
+        ctx.fillStyle = 'rgba(220,220,220,0.55)';
+        ctx.beginPath(); ctx.ellipse(w*0.35, h*0.80, 115, 52, 0, Math.PI, Math.PI*2); ctx.fill();
+        ctx.beginPath(); ctx.ellipse(w*0.65, h*0.83, 115, 52, 0, Math.PI, Math.PI*2); ctx.fill();
+      } else if (n.includes('BACIA') || n.includes('PELV')) {
+        ctx.fillStyle = 'rgba(225,225,225,0.52)';
+        ctx.beginPath(); ctx.ellipse(w*0.32, h*0.42, 85, 70, -0.35, 0, Math.PI*2); ctx.fill();
+        ctx.beginPath(); ctx.ellipse(w*0.68, h*0.42, 85, 70, 0.35, 0, Math.PI*2); ctx.fill();
+        ctx.fillStyle = '#141414';
+        ctx.beginPath(); ctx.ellipse(w*0.50, h*0.49, 68, 52, 0, 0, Math.PI*2); ctx.fill();
+        ctx.fillStyle = 'rgba(235,235,235,0.65)';
+        ctx.fillRect(w*0.45, h*0.15, w*0.10, h*0.25);
+        // Cabeças femorais e fêmures
+        ctx.beginPath(); ctx.arc(w*0.30, h*0.60, 26, 0, Math.PI*2); ctx.fill();
+        ctx.beginPath(); ctx.arc(w*0.70, h*0.60, 26, 0, Math.PI*2); ctx.fill();
+        ctx.fillRect(w*0.24, h*0.62, 26, 150);
+        ctx.fillRect(w*0.70, h*0.62, 26, 150);
+      } else {
+        // Abdome / geral
+        ctx.fillStyle = 'rgba(225,225,225,0.5)';
+        for (let i = 0; i < 6; i++) {
+          ctx.fillRect(w*0.45, h*(0.15 + i*0.11), w*0.10, 44);
+        }
+        // Bolhas gasosas suaves
+        ctx.fillStyle = 'rgba(15,15,15,0.65)';
+        ctx.beginPath(); ctx.ellipse(w*0.36, h*0.40, 46, 26, 0.2, 0, Math.PI*2); ctx.fill();
+        ctx.beginPath(); ctx.ellipse(w*0.64, h*0.56, 52, 28, -0.2, 0, Math.PI*2); ctx.fill();
+        ctx.fillStyle = 'rgba(215,215,215,0.42)';
+        ctx.beginPath(); ctx.ellipse(w*0.32, h*0.76, 75, 48, -0.3, 0, Math.PI*2); ctx.fill();
+        ctx.beginPath(); ctx.ellipse(w*0.68, h*0.76, 75, 48, 0.3, 0, Math.PI*2); ctx.fill();
+      }
+    }
+
+    function desenharViewport() {
+      const canvas = document.getElementById('xrayCanvas');
+      const ctx = canvas.getContext('2d');
+      const w = canvas.width, h = canvas.height;
+      const st = etapasEstudo[etapaAtivaIdx];
+      atualizarOverlays();
+
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.filter = 'none';
+      ctx.fillStyle = '#000';
+      ctx.fillRect(0, 0, w, h);
+
+      if (!st || !st.exposto) {
+        ctx.strokeStyle = '#1f2e45';
+        ctx.setLineDash([8, 8]);
+        ctx.strokeRect(48, 48, w - 96, h - 96);
+        ctx.setLineDash([]);
+        ctx.fillStyle = '#6f85a6';
+        ctx.font = 'bold 18px Segoe UI';
+        ctx.textAlign = 'center';
+        ctx.fillText(st ? `${st.nome} — READY FOR EXPOSURE` : 'SELECIONE UMA ETAPA', w/2, h/2 - 8);
+        ctx.font = '13px Segoe UI';
+        ctx.fillText('Pressione "☢️ DISPARAR EXPOSIÇÃO" para simular a captura do detector DR', w/2, h/2 + 20);
+        ctx.restore();
+        return;
+      }
+
+      ctx.translate(w/2, h/2);
+      ctx.scale(imgState.flip ? -imgState.zoom : imgState.zoom, imgState.zoom);
+      ctx.rotate((imgState.rotate * Math.PI) / 180);
+      ctx.translate(-w/2, -h/2);
+      ctx.filter = `contrast(${imgState.contrast}) ${imgState.invert ? 'invert(1)' : ''}`;
+      desenharAnatomiaSintetica(ctx, w, h, st.nome);
+      ctx.restore();
+    }
+
+    // Sequência autêntica VXvue (p. 76): Ready -> Acquiring 0..100% -> Processing (Preview) -> Final!
+    document.getElementById('btnDispararXray').addEventListener('click', () => {
+      const st = etapasEstudo[etapaAtivaIdx];
+      if (!st) return;
+      const btn = document.getElementById('btnDispararXray');
+      const ov = document.getElementById('vxAcquireOverlay');
+      const acqT = document.getElementById('vxAcqTitle');
+      const acqS = document.getElementById('vxAcqSub');
+      const det = document.getElementById('vxDetectorStatus');
+      const prevTag = document.getElementById('vxPreviewTag');
+
+      btn.disabled = true;
+      det.className = 'vx-detector-pill busy';
+      det.textContent = '🟡 Detector RECEBENDO RAIOS-X...';
+      ov.classList.add('visivel');
+      acqT.textContent = `${estudoAtivo.patient_name} · ${st.nome}`;
+
+      let pct = 0;
+      const iv = setInterval(() => {
+        pct += 25;
+        acqS.textContent = `Acquiring image... (${Math.min(pct, 100)}%)`;
+        if (pct >= 100) {
+          clearInterval(iv);
+          acqS.textContent = 'Processing image (PureImpact)...';
+          prevTag.style.display = 'block';
+          setTimeout(() => {
+            st.exposto = true;
+            st.kvp = kvp;
+            st.mas = mas;
+            st.exi = Math.round(180 + Math.random() * 140);
+            st.dap = (0.35 + Math.random() * 1.4).toFixed(2);
+            ov.classList.remove('visivel');
+            prevTag.style.display = 'none';
+            det.className = 'vx-detector-pill';
+            det.textContent = '🟢 Detector 17×17" READY · 🔋 96% · 📶 Wi-Fi';
+            btn.disabled = false;
+            desenharViewport();
+            st.thumbUrl = document.getElementById('xrayCanvas').toDataURL('image/png');
+            renderEtapasLista();
+            document.getElementById('vxExpLog').className = 'status-msg ok';
+            document.getElementById('vxExpLog').textContent = `✅ ${st.nome} capturado (${kvp} kVp / ${mas.toFixed(1)} mAs · EXI ${st.exi}).`;
+          }, 650);
+        }
+      }, 220);
+    });
+
+    // Controles de porte, gerador e mapa anatômico
+    document.getElementById('vxSizeGroup').addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-size]');
+      if (!b) return;
+      portePaciente = b.dataset.size;
+      document.querySelectorAll('#vxSizeGroup button').forEach(x => x.classList.toggle('ativo', x === b));
+      const st = etapasEstudo[etapaAtivaIdx];
+      if (st) {
+        const apr = aprParaExame(st.nome, portePaciente);
+        kvp = apr.kvp; mas = apr.mas;
+        document.getElementById('genKvp').textContent = kvp;
+        document.getElementById('genMas').textContent = mas.toFixed(1);
+        atualizarOverlays();
+      }
+    });
+
+    document.querySelectorAll('.vx-gen-ctrl button').forEach(b => {
+      b.addEventListener('click', () => {
+        const delta = Number(b.dataset.delta);
+        if (b.dataset.gen === 'kvp') kvp = Math.max(40, Math.min(140, kvp + delta));
+        else mas = Math.max(0.5, Number((mas + delta).toFixed(1)));
+        document.getElementById('genKvp').textContent = kvp;
+        document.getElementById('genMas').textContent = mas.toFixed(1);
+        atualizarOverlays();
+      });
+    });
+
+    document.querySelectorAll('.body-zone').forEach(el => {
+      el.addEventListener('click', () => {
+        document.querySelectorAll('.body-zone').forEach(z => z.classList.remove('ativo'));
+        el.classList.add('ativo');
+        parteMapaSel = el.dataset.part;
+      });
+    });
+    document.querySelectorAll('#vxProjGroup button[data-proj]').forEach(b => {
+      b.addEventListener('click', () => {
+        document.querySelectorAll('#vxProjGroup button[data-proj]').forEach(x => x.classList.remove('ativo'));
+        b.classList.add('ativo');
+        projMapaSel = b.dataset.proj;
+      });
+    });
+    document.getElementById('btnAddStep').addEventListener('click', () => {
+      etapasEstudo.push({ id: etapasEstudo.length + 1, nome: `${parteMapaSel} ${projMapaSel}`, exposto: false, thumbUrl: '', exi: 0, dap: 0, kvp: 0, mas: 0 });
+      selecionarEtapa(etapasEstudo.length - 1);
+    });
+
+    // Ferramentas de pós-processamento
+    document.getElementById('toolContrastPlus').addEventListener('click', () => { imgState.contrast = Math.min(2.2, +(imgState.contrast + 0.15).toFixed(2)); desenharViewport(); });
+    document.getElementById('toolContrastMinus').addEventListener('click', () => { imgState.contrast = Math.max(0.5, +(imgState.contrast - 0.15).toFixed(2)); desenharViewport(); });
+    document.getElementById('toolInvert').addEventListener('click', () => { imgState.invert = !imgState.invert; desenharViewport(); });
+    document.getElementById('toolFlip').addEventListener('click', () => { imgState.flip = !imgState.flip; desenharViewport(); });
+    document.getElementById('toolRotate').addEventListener('click', () => { imgState.rotate = (imgState.rotate + 90) % 360; desenharViewport(); });
+    document.getElementById('toolMarker').addEventListener('click', () => { imgState.marker = !imgState.marker; desenharViewport(); });
+    document.getElementById('toolZoomIn').addEventListener('click', () => { imgState.zoom = Math.min(2.0, +(imgState.zoom + 0.15).toFixed(2)); desenharViewport(); });
+    document.getElementById('toolZoomOut').addEventListener('click', () => { imgState.zoom = Math.max(0.7, +(imgState.zoom - 0.15).toFixed(2)); desenharViewport(); });
+    document.getElementById('toolReset').addEventListener('click', () => { imgState = { contrast: 1.0, invert: false, flip: false, rotate: 0, zoom: 1.0, marker: true }; desenharViewport(); });
+    document.getElementById('toolReject').addEventListener('click', () => {
+      const st = etapasEstudo[etapaAtivaIdx];
+      if (!st || !st.exposto) return;
+      if (!confirm(`Rejeitar e descartar a imagem de "${st.nome}" para repetir a exposição?`)) return;
+      st.exposto = false; st.thumbUrl = '';
+      renderEtapasLista(); desenharViewport();
+      document.getElementById('vxExpLog').className = 'status-msg err';
+      document.getElementById('vxExpLog').textContent = `✕ Imagem de ${st.nome} rejeitada. Pronto para nova exposição.`;
+    });
+
+    document.getElementById('btnVxVoltar').addEventListener('click', () => trocarTelaSim('worklist'));
+    document.getElementById('btnVxConcluir').addEventListener('click', () => {
+      const qtdOk = etapasEstudo.filter(s => s.exposto).length;
+      setStatus(`✅ Estudo de ${estudoAtivo.patient_name} concluído (${qtdOk}/${etapasEstudo.length} imagem(ns) enviada(s) ao PACS simulado)!`, 'ok');
+      trocarTelaSim('worklist');
     });
 
     fetch('/api/sim/info').then(r => r.json()).then(d => {
