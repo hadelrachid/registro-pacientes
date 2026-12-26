@@ -18,6 +18,7 @@ import re
 import secrets
 import socket
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import threading
@@ -773,6 +774,52 @@ def buscar_codigos_exames() -> dict:
 
 
 MINI_RIS = MiniRisService(buscar_registros_mwl, buscar_codigos_exames)
+SIMULADOR_PROC = None
+
+
+def iniciar_simulador_se_necessario(http_port: int = 8085, dicom_port: int = 11112) -> dict:
+    """Inicia o simulador_console.py em segundo plano caso ainda não esteja rodando."""
+    global SIMULADOR_PROC
+    url_base = f"http://127.0.0.1:{http_port}"
+    url_info = f"{url_base}/api/sim/info"
+
+    def _ativo():
+        try:
+            with urllib.request.urlopen(url_info, timeout=0.8) as r:
+                return r.status == 200
+        except Exception:
+            return False
+
+    if _ativo():
+        return {"ok": True, "url": url_base, "dicom_port": dicom_port, "ja_ativo": True}
+
+    script_sim = BASE_DIR / "simulador_console.py"
+    if not script_sim.is_file():
+        return {"ok": False, "erro": "Arquivo simulador_console.py não encontrado."}
+
+    with DB_LOCK:
+        if not _ativo():
+            creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            SIMULADOR_PROC = subprocess.Popen(
+                [
+                    sys.executable,
+                    str(script_sim),
+                    "--http-port", str(http_port),
+                    "--dicom-port", str(dicom_port),
+                    "--no-browser",
+                ],
+                cwd=str(BASE_DIR),
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=creationflags,
+            )
+
+    for _ in range(25):
+        if _ativo():
+            return {"ok": True, "url": url_base, "dicom_port": dicom_port, "ja_ativo": False}
+        time.sleep(0.2)
+
+    return {"ok": False, "erro": "O simulador não respondeu a tempo na porta 8085."}
 
 
 def obter_proximo_numero(conn: sqlite3.Connection, mes_iso: str = None) -> int:
@@ -1225,6 +1272,13 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
                     )
                     return
                 self._enviar_json({"ok": True, "arquivo": nome_arq, "total": len(regs), "registros": regs})
+                return
+
+            if rota == "/api/admin/simulador/abrir":
+                if not self._exigir_admin():
+                    return
+                res = iniciar_simulador_se_necessario()
+                self._enviar_json(res, HTTPStatus.OK if res.get("ok") else HTTPStatus.INTERNAL_SERVER_ERROR)
                 return
 
             if rota == "/api/admin/mwl/diagnosticar":
@@ -2066,6 +2120,11 @@ def main():
         print("\nEncerrando servidor com segurança...")
     finally:
         MINI_RIS.parar()
+        if SIMULADOR_PROC is not None and SIMULADOR_PROC.poll() is None:
+            try:
+                SIMULADOR_PROC.terminate()
+            except Exception:
+                pass
         server.server_close()
 
 

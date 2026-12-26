@@ -721,6 +721,34 @@ function renderStatusMwl(mwl) {
 
 document.getElementById('btnAtualizarLogMwl')?.addEventListener('click', carregarConfigMwl);
 
+document.getElementById('btnAbrirSimulador')?.addEventListener('click', async () => {
+  const btn = document.getElementById('btnAbrirSimulador');
+  btn.disabled = true;
+  btn.textContent = '⏳ Iniciando simulador...';
+  try {
+    const res = await api('/api/admin/simulador/abrir', { method: 'POST', body: '{}' });
+    // Preenche automaticamente os campos de diagnóstico para testar o simulador com 1 clique
+    const elHost = document.getElementById('diagHostAlvo');
+    const elPorta = document.getElementById('diagPortaAlvo');
+    const elAe = document.getElementById('diagAeAlvo');
+    if (elHost && !elHost.value.trim()) elHost.value = '127.0.0.1';
+    if (elPorta && !elPorta.value.trim()) elPorta.value = String(res.dicom_port || 11112);
+    if (elAe && !elAe.value.trim()) elAe.value = 'VXVUE';
+
+    const aba = window.open(res.url, '_blank');
+    if (!aba) {
+      mostrarMsg(`Simulador iniciado em ${res.url} (permita pop-ups ou abra o endereço manualmente).`, 'ok');
+    } else {
+      mostrarMsg(`Simulador DR/CR aberto em ${res.url} (escuta C-ECHO na porta ${res.dicom_port}).`, 'ok');
+    }
+  } catch (err) {
+    mostrarMsg('Erro ao iniciar simulador: ' + err.message, 'erro');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '🖥️ Abrir Simulador DR/CR';
+  }
+});
+
 document.getElementById('btnDiagnosticarMwl')?.addEventListener('click', async () => {
   const btn = document.getElementById('btnDiagnosticarMwl');
   const badge = document.getElementById('badgeDiagGeral');
