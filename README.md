@@ -1,83 +1,127 @@
-# UPA 24 H - Eugênio de Melo — Registro de Radiologia (`v1.1.0`)
+<p align="center">
+  <img src="img/banner.svg" alt="Registro de Radiologia — Mini-RIS Portátil & DICOM Worklist" width="100%">
+</p>
 
-[![Testes Automatizados (CI)](https://github.com/hadelrachid/registro-pacientes/actions/workflows/ci.yml/badge.svg)](https://github.com/hadelrachid/registro-pacientes/actions/workflows/ci.yml)
-[![Licença MIT](https://img.shields.io/badge/Licen%C3%A7a-MIT-blue.svg)](LICENSE)
-
-Sistema local e **100% portátil** para registro, consulta, contabilidade e dashboards gerenciais de exames radiológicos — **Prefeitura de São José dos Campos/SP**.
-
-Desenvolvido com **Python (apenas biblioteca padrão)** + **SQLite em modo WAL** + **HTML/CSS/JS** (zero dependências externas, sem necessidade de instalação nos computadores).
+<p align="center">
+  <a href="https://github.com/hadelrachid/registro-pacientes/actions/workflows/ci.yml">
+    <img src="https://github.com/hadelrachid/registro-pacientes/actions/workflows/ci.yml/badge.svg" alt="Testes Automatizados (CI)">
+  </a>
+  <a href="https://github.com/hadelrachid/registro-pacientes/releases/latest">
+    <img src="https://img.shields.io/github/v/release/hadelrachid/registro-pacientes?label=Release&color=c9a227" alt="Última Release">
+  </a>
+  <img src="https://img.shields.io/badge/Python-3.8%2B-3776AB?logo=python&logoColor=white" alt="Python 3.8+">
+  <img src="https://img.shields.io/badge/SQLite-WAL%20Mode-003B57?logo=sqlite&logoColor=white" alt="SQLite WAL">
+  <img src="https://img.shields.io/badge/DICOM-MWL%20(C--FIND%20%2F%20C--ECHO)-1f6feb" alt="DICOM MWL">
+  <a href="LICENSE">
+    <img src="https://img.shields.io/badge/Licen%C3%A7a-MIT-2ea44f" alt="Licença MIT">
+  </a>
+</p>
 
 ---
 
-## Principais Recursos
+## Por que este projeto existe?
 
-* **Armazenamento resiliente em SQLite (`data/radiologia.db`):**
-  * Modo `WAL` (`synchronous=FULL`), resistente a quedas de energia.
-  * Numeração sequencial **mensal** automática (reinicia em `1` a cada novo mês).
-  * **Backup automático diário** via `VACUUM INTO` em `data/backups/` (mantém os últimos 30 dias), além de backup manual e download do `.db`.
-  * Exclusão lógica nos registros individuais para preservar histórico e auditoria.
-* **Registro rápido e padronizado:**
-  * Todos os campos de texto são padronizados automaticamente em **MAIÚSCULO**.
-  * **Exames com múltipla seleção** em janela retrátil com filtro rápido e sugestão automática de incidências.
-  * **Técnico responsável** em combobox editável (seleciona da lista cadastrada ou permite digitar livremente caso não esteja cadastrado).
-  * 3 temas visuais: **Claro**, **Noturno** e **Dark**.
-* **Dashboards Gerenciais e Exportação Profissional:**
-  * KPIs separados de **Adultos Atendidos** e **Pediatria Atendida**, Total de Exames, Incidências e Técnicos Ativos.
-  * Contabilização por **Dia da Semana (Domingo a Sábado)** com gráfico empilhado Adulto × Pediatria.
-  * **Rendimento Diário por Técnico** totalizado até o fechamento do mês.
-  * **Exportação Excel (`.xlsx`)** gerada pelo Python já formatada para impressão A4 (paisagem/retrato, ajuste em 1 página de largura, cabeçalho repetido em todas as folhas e 8 abas, incluindo `Dia da Semana`, `Rendimento Diário` e `Técnico x Exame`).
-  * **Exportação Anual em `.zip`:** gera 1 planilha formatada para cada mês do ano + consolidado anual.
-* **Área do Administrador (`🔐 Admin`):**
-  * Autenticação protegida por senha com hash `PBKDF2-HMAC-SHA256` (senha inicial padrão: `1234`, alterável na própria tela).
-  * **Cadastros:** adicionar, renomear, desativar/reativar e excluir Médicos, Clínicas, Exames e Técnicos.
-  * **Área de Estudo & Contabilidade:** permite analisar o banco atual ou **recarregar arquivos `.xlsx` / `.zip` antigos para estudo** sem alterar o banco vivo, com matriz `Técnico × Tipo de Exame` e relatório gerencial pronto para impressão/PDF.
-  * **Mini-RIS (DICOM Modality Worklist — MWL):** servidor DICOM embutido (`C-ECHO` e `C-FIND`) compatível com **Vieworks VXvue (DR)** e **Agfa CR 15-X / Agfa NX (CR)**, configurável na aba Admin (`AE Title`, porta, modalidade `AUTO`/`DX`/`CR`, fila de pendentes).
-  * **Arquivo & Limpeza:** atualização automática via GitHub Releases (preservando `data/` e `python/`), fechamento anual (backup `.db` + `.zip` anual automático antes de limpar) e botão de emergência para zerar registros de teste do mês corrente.
+Este sistema nasceu na linha de frente da **UPA 24 H — Eugênio de Melo (Prefeitura de São José dos Campos/SP)** para resolver uma dor muito comum em setores de radiologia pública e pequenas clínicas:
+
+> **Planilhas de Excel/Calc usadas como banco de dados travam, corrompem em quedas de energia, perdem histórico e obrigam o técnico a digitar o mesmo paciente duas vezes — no controle interno e no console do Raio-X (DR/CR).**
+
+A proposta aqui é radicalmente prática: um **Mini-RIS leve, offline-first e 100% portátil**, capaz de rodar até a partir de um pendrive em computadores restritos (usando *Python Windows Embeddable*), **sem precisar instalar banco de dados, Docker ou servidores complexos** — e que ainda conversa diretamente com equipamentos **DR** e **CR** via **DICOM Modality Worklist**.
+
+Se você trabalha com saúde pública, radiologia, informática médica ou simplesmente gosta de projetos open-source com impacto real no dia a dia de quem atende pacientes, **você é muito bem-vindo(a) para usar, adaptar e contribuir!**
+
+---
+
+## Stack Tecnológica
+
+Mantivemos a arquitetura intencionalmente enxuta para facilitar a manutenção e baixar a barreira de entrada para novos contribuidores:
+
+| Camada | Tecnologias | Por que escolhemos? |
+| :--- | :--- | :--- |
+| **Backend & API** | **Python 3.8+** (`http.server`, `sqlite3`, `zipfile`, `xml.etree`) | Roda em modo portátil (*embeddable*) com zero dependências externas para o núcleo. |
+| **Banco de Dados** | **SQLite** em modo `WAL` (`synchronous=FULL`) | Um único arquivo `.db`, resistente a quedas de energia e com backups atômicos via `VACUUM INTO`. |
+| **Mini-RIS / DICOM** | **pydicom** + **pynetdicom** (100% Python puro) | Servidor **DICOM MWL SCP** (`C-ECHO` + `C-FIND`) compatível com **Vieworks VXvue (DR)** e **Agfa CR 15-X (NX)**. |
+| **Exportação Excel** | Gerador **OpenXML (`.xlsx`) puro em Python** | Planilhas já formatadas para impressão A4 (paisagem/retrato, cabeçalho repetido, bordas e 8 abas). |
+| **Frontend** | **HTML5, CSS3 e Vanilla JavaScript** + **Chart.js** | Zero etapa de build (`npm`/`webpack`), carregamento instantâneo e 3 temas (Claro, Noturno e Dark). |
+| **Qualidade (CI)** | **Python `unittest`** + **GitHub Actions** | Testes automatizados em **Windows** e **Ubuntu** cobrindo API, SQLite, Excel, ZIP e DICOM MWL real. |
+
+---
+
+## O que o sistema já faz (`v1.1.0`)
+
+### 1. Registro e Operação Diária
+* **Numeração mensal automática:** reinicia em `1` a cada novo mês, seguindo o livro de registro radiológico.
+* **Exames multi-valorados em janela retrátil:** selecione múltiplos exames (ex.: `TÓRAX PA`, `TÓRAX AP`, `ABDOME SIMPLES`, `BACIA`) com filtro rápido e sugestão automática de incidências.
+* **Técnico em combobox editável:** escolha da lista oficial ou digite livremente em caso de plantonista substituto.
+* **Padronização automática em MAIÚSCULO** no formulário e na API (incluindo acentuação).
+* **Resiliência de dados:** backups automáticos diários em `data/backups/` (retenção de 30 dias), backup manual e download do `.db`.
+
+### 2. Mini-RIS — DICOM Modality Worklist (MWL)
+* Servidor **DICOM MWL** embarcado rodando em paralelo ao servidor web (`127.0.0.1:4006`, AE Title `UPAMWL`).
+* Testado com protocolos **C-ECHO** e **C-FIND (`1.2.840.10008.5.1.4.31`)** para:
+  * **Vieworks VXvue (DR)** — `Setting → DICOM → MWL` (painel *Scheduled* + *Auto Refresh*).
+  * **Agfa CR 15-X / Agfa NX (CR)** — *NX Configuration Tool → DICOM / RIS Worklist*.
+* Modo **Automático** de modalidade (responde `DX` para VXvue e `CR` para Agfa), suporte a `ISO_IR 100` (Latin-1) ou ASCII puro e controle de fila (`⏳ Pendente` / `✅ Realizado`).
+
+### 3. Dashboards Gerenciais, Área de Estudo & Relatórios
+* **KPIs completos:** Atendimentos, **Adultos Atendidos (%)**, **Pediatria Atendida (%)**, Total de Exames, Incidências e Técnicos Ativos.
+* **Dia da Semana (Domingo a Sábado):** tabela e gráfico empilhado comparando **Adulto × Pediatria**.
+* **Rendimento Diário por Técnico:** produtividade dia a dia totalizada até o fechamento do mês.
+* **Área de Estudo & Contabilidade (Admin):** recarregue arquivos `.xlsx` ou `.zip` antigos para análise sem tocar no banco ativo, com matriz **`Técnico × Tipo de Exame`**.
+* **Exportação Excel (`.xlsx`) formatada para impressão A4** + **Pacote Anual (`.zip`)** com 1 planilha por mês + consolidado anual.
+* **Painel Admin (`🔐 Admin`):** protegido por senha (`PBKDF2-HMAC-SHA256`), com gestão de cadastros, configuração do Mini-RIS, fechamento anual, limpeza de emergência do mês e **atualização automática via GitHub Releases** (preservando `data/` e `python/`).
 
 ---
 
 ## Como Executar
 
-### 1. Em um computador com Python 3.8+ instalado
-Clique duas vezes em **`iniciar.bat`** (ou execute `python servidor.py`).  
-O navegador abrirá automaticamente em `http://127.0.0.1:8080`.
+### Em ambiente de desenvolvimento (Python 3.8+)
+```bash
+git clone https://github.com/hadelrachid/registro-pacientes.git
+cd registro-pacientes
+python -m pip install pydicom pynetdicom   # opcional: habilita o Mini-RIS DICOM
+python servidor.py
+```
+Acesse `http://127.0.0.1:8080` (ou clique duas vezes em `iniciar.bat` no Windows).  
+*(Senha inicial do Admin: `1234` — altere no primeiro acesso.)*
 
-### 2. Modo 100% Portátil (PC sem Python instalado / Pendrive)
-1. Baixe o **Windows embeddable package (64-bit)** no site oficial [python.org](https://www.python.org/downloads/windows/).
-2. Extraia o conteúdo dentro de uma subpasta chamada **`python/`** na raiz do projeto (`registro-pacientes/python/python.exe`).
-3. Execute **`iniciar.bat`** — ele detecta automaticamente o Python embutido.
-4. Opcional: execute **`criar-atalho-area-de-trabalho.bat`** para criar um atalho na Área de Trabalho com o ícone `img/olho.ico`.
+### Modo 100% Portátil (Windows sem Python instalado / Pendrive)
+1. Baixe o **Windows embeddable package (64-bit)** em [python.org](https://www.python.org/downloads/windows/) e extraia em `python/` na raiz do projeto.
+2. *(Opcional para Mini-RIS DICOM)* Instale `pydicom` e `pynetdicom` em `python/Lib/site-packages` e adicione `Lib\site-packages` ao arquivo `python3xx._pth`.
+3. Execute **`iniciar.bat`** — ou rode **`criar-atalho-area-de-trabalho.bat`** para criar um atalho na Área de Trabalho com o ícone `img/olho.ico`.
 
 ---
 
-## Estrutura do Projeto
+## Roadmap & Oportunidades para Escalar (Devs são bem-vindos!)
 
-```text
-registro-pacientes/
-├── css/
-│   └── style.css
-├── img/
-│   ├── logo.png
-│   └── olho.ico
-├── js/
-│   ├── app.js
-│   ├── chart.umd.min.js
-│   ├── dashboard.js
-│   └── estudo.js
-├── exportar_xlsx.py
-├── servidor.py
-├── index.html
-├── iniciar.bat
-├── criar-atalho-area-de-trabalho.bat
-├── LEIA-ME.txt
-├── README.md
-└── LICENSE
-```
+Queremos evoluir este projeto para que **qualquer UPA, pronto-socorro ou clínica** possa ter um Mini-RIS confiável e gratuito. Algumas frentes abertas onde contribuições farão enorme diferença:
 
-*(As pastas `data/` e `python/` não são versionadas no Git por privacidade/LGPD e portabilidade — veja `.gitignore`.)*
+* [ ] **DICOM MPPS (Modality Performed Procedure Step):** receber automaticamente do DR/CR a confirmação de que o exame foi finalizado e atualizar `mwl_status = 'REALIZADO'` sem intervenção manual.
+* [ ] **Integração com PACS / Orthanc (`C-STORE` / `Q/R`):** vincular estudos finalizados e abrir miniaturas/estudos direto pela aba de consulta.
+* [ ] **Modo Multi-Estação (Rede Local):** recepção cadastra no guichê e o técnico visualiza em tempo real na sala de exames, com autenticação individual por usuário/técnico e log de auditoria.
+* [ ] **Integração HL7 v2 (`ORM^O01`) & APIs de Prontuário (e-SUS / MV / Tasy):** importar pedidos automaticamente do prontuário eletrônico da unidade.
+* [ ] **Modularização do backend (`backend/`):** separar `servidor.py` em camadas menores (`db`, `auth`, `routes`, `backups`) à medida que novas integrações crescerem.
+* [ ] **Internacionalização (PT-BR / EN / ES)** e empacotamento opcional em desktop nativo (**Tauri** ou executável único).
+
+---
+
+## Como Contribuir
+
+Contribuições de todos os níveis são bem-vindas — desde correções de bugs e melhorias de acessibilidade até novos recursos DICOM/HL7!
+
+1. Faça um **Fork** do repositório e crie uma branch para sua melhoria:
+   ```bash
+   git checkout -b feat/minha-melhoria
+   ```
+2. Execute a suíte de testes automatizados (roda em ~2 segundos usando banco isolado em memória/temp):
+   ```bash
+   python -m unittest discover -s tests -p "test_*.py" -v
+   ```
+3. Garanta que o CI passe e abra um **Pull Request** descrevendo claramente o problema resolvido e como testar.
+
+Tem uma ideia, sugestão clínica ou encontrou um bug em algum modelo de DR/CR? Abra uma [**Issue**](https://github.com/hadelrachid/registro-pacientes/issues)!
 
 ---
 
 ## Licença
 
-Este projeto está licenciado sob a **Licença MIT** — veja o arquivo [LICENSE](LICENSE) para mais detalhes.
+Distribuído sob a **Licença MIT** — livre para uso, modificação e distribuição em instituições públicas e privadas. Veja [LICENSE](LICENSE) para detalhes.
