@@ -35,6 +35,7 @@ if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
 
 from atualizar import aplicar_atualizacao, verificar_atualizacao
+from dicom_mwl import CONFIG_MWL_PADRAO, MiniRisService
 from exportar_xlsx import gerar_pacote_anual_zip, gerar_relatorio_xlsx
 
 DATA_DIR = BASE_DIR / "data"
@@ -43,7 +44,7 @@ BACKUP_DIR = DATA_DIR / "backups"
 ARQUIVOS_DIR = DATA_DIR / "arquivos"
 EXCEL_ORIGEM = DATA_DIR / "REGISTRO DE PACIENTES.xlsx"
 
-APP_VERSION = "v1.0.2"
+APP_VERSION = "v1.1.0"
 MAX_BACKUPS_DIARIOS = 30
 MAX_BACKUPS_MANUAIS = 20
 
@@ -351,6 +352,21 @@ def inicializar_banco() -> dict:
                 )
                 conn.commit()
 
+            # Migração segura de colunas do Mini-RIS (DICOM Worklist)
+            colunas_reg = {row["name"] for row in conn.execute("PRAGMA table_info(registros)").fetchall()}
+            if "data_nascimento" not in colunas_reg:
+                conn.execute("ALTER TABLE registros ADD COLUMN data_nascimento TEXT NOT NULL DEFAULT ''")
+            if "sexo" not in colunas_reg:
+                conn.execute("ALTER TABLE registros ADD COLUMN sexo TEXT NOT NULL DEFAULT ''")
+            if "mwl_status" not in colunas_reg:
+                conn.execute("ALTER TABLE registros ADD COLUMN mwl_status TEXT NOT NULL DEFAULT 'PENDENTE'")
+            if not conn.execute("SELECT valor FROM meta WHERE chave = 'mwl_config'").fetchone():
+                conn.execute(
+                    "INSERT INTO meta (chave, valor) VALUES ('mwl_config', ?)",
+                    (json.dumps(CONFIG_MWL_PADRAO, ensure_ascii=False),),
+                )
+            conn.commit()
+
             importados = 0
             ja_importado = conn.execute(
                 "SELECT valor FROM meta WHERE chave = 'importacao_excel'"
@@ -512,6 +528,7 @@ def listar_info_backups() -> dict:
 
 
 def serializar_registro(row: sqlite3.Row) -> dict:
+    chaves = row.keys()
     return {
         "id": row["id"],
         "numero": row["numero"],
@@ -524,7 +541,91 @@ def serializar_registro(row: sqlite3.Row) -> dict:
         "exames": row["exames"],
         "incidencias": row["incidencias"],
         "tecnico": row["tecnico"],
+        "data_nascimento": row["data_nascimento"] if "data_nascimento" in chaves else "",
+        "sexo": row["sexo"] if "sexo" in chaves else "",
+        "mwl_status": row["mwl_status"] if "mwl_status" in chaves else "PENDENTE",
     }
+
+
+def ler_config_mwl() -> dict:
+    with DB_LOCK:
+        conn = abrir_conexao()
+        try:
+            row = conn.execute("SELECT valor FROM meta WHERE chave = 'mwl_config'").fetchone()
+        finally:
+            conn.close()
+    if row:
+        try:
+            return {**CONFIG_MWL_PADRAO, **json.loads(row["valor"])}
+        except Exception:
+            pass
+    return dict(CONFIG_MWL_PADRAO)
+
+
+def salvar_config_mwl(nova_cfg: dict) -> dict:
+    atual = ler_config_mwl()
+    combinada = {**atual, **(nova_cfg or {})}
+    combinada["ativo"] = bool(combinada.get("ativo", True))
+    combinada["host"] = str(combinada.get("host") or "127.0.0.1").strip()
+    try:
+        porta = int(combinada.get("porta") or 4006)
+        combinada["porta"] = porta if 1024 <= porta <= 65535 else 4006
+    except (ValueError, TypeError):
+        combinada["porta"] = 4006
+    combinada["ae_title"] = str(combinada.get("ae_title") or "UPAMWL").strip().upper()[:16] or "UPAMWL"
+    mod = str(combinada.get("modalidade") or "AUTO").strip().upper()
+    combinada["modalidade"] = mod if mod in ("AUTO", "DX", "CR", "DR") else "AUTO"
+    combinada["station_aet"] = str(combinada.get("station_aet") or "").strip().upper()[:16]
+    combinada["station_name"] = str(combinada.get("station_name") or "UPA_RADIOLOGIA").strip()[:16]
+    combinada["instituicao"] = str(combinada.get("instituicao") or "UPA 24 H - EUGENIO DE MELO").strip()[:64]
+    combinada["remover_acentos"] = bool(combinada.get("remover_acentos", False))
+    combinada["apenas_pendentes"] = bool(combinada.get("apenas_pendentes", True))
+
+    with DB_LOCK:
+        conn = abrir_conexao()
+        try:
+            conn.execute(
+                "INSERT OR REPLACE INTO meta (chave, valor) VALUES ('mwl_config', ?)",
+                (json.dumps(combinada, ensure_ascii=False),),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+    return combinada
+
+
+def buscar_registros_mwl(apenas_pendentes: bool = True) -> list:
+    with DB_LOCK:
+        conn = abrir_conexao()
+        try:
+            if apenas_pendentes:
+                rows = conn.execute(
+                    """
+                    SELECT id, numero, data_hora, nome, faa, medico, clinica, exames, incidencias, tecnico,
+                           data_nascimento, sexo, mwl_status
+                    FROM registros
+                    WHERE excluido = 0 AND mwl_status = 'PENDENTE'
+                    ORDER BY data_hora DESC, id DESC
+                    LIMIT 500
+                    """
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    """
+                    SELECT id, numero, data_hora, nome, faa, medico, clinica, exames, incidencias, tecnico,
+                           data_nascimento, sexo, mwl_status
+                    FROM registros
+                    WHERE excluido = 0
+                    ORDER BY data_hora DESC, id DESC
+                    LIMIT 500
+                    """
+                ).fetchall()
+        finally:
+            conn.close()
+    return [serializar_registro(r) for r in rows]
+
+
+MINI_RIS = MiniRisService(buscar_registros_mwl)
 
 
 def obter_proximo_numero(conn: sqlite3.Connection, mes_iso: str = None) -> int:
@@ -656,7 +757,8 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
                     try:
                         rows = conn.execute(
                             """
-                            SELECT id, numero, data_hora, nome, faa, medico, clinica, exames, incidencias, tecnico
+                            SELECT id, numero, data_hora, nome, faa, medico, clinica, exames, incidencias, tecnico,
+                                   data_nascimento, sexo, mwl_status
                             FROM registros
                             WHERE excluido = 0
                             ORDER BY substr(data_hora, 1, 7) ASC, numero ASC, id ASC
@@ -671,6 +773,16 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
                     "proximo_numero": prox,
                     "mes_atual": datetime.datetime.now().strftime("%m/%Y"),
                 })
+                return
+
+            if rota == "/api/mwl/status":
+                self._enviar_json({"ok": True, "mwl": MINI_RIS.status()})
+                return
+
+            if rota == "/api/admin/mwl/config":
+                if not self._exigir_admin():
+                    return
+                self._enviar_json({"ok": True, "mwl": MINI_RIS.status()})
                 return
 
             if rota == "/api/admin/verificar-atualizacao":
@@ -1005,6 +1117,10 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
                 clinica = str(body.get("clinica", "")).strip().upper()
                 exames = str(body.get("exames", "")).strip().upper()
                 tecnico = str(body.get("tecnico", "")).strip().upper()
+                data_nascimento = str(body.get("data_nascimento", "")).strip()[:10]
+                sexo = str(body.get("sexo", "")).strip().upper()
+                if sexo not in ("M", "F", "O"):
+                    sexo = ""
                 try:
                     incidencias = int(body.get("incidencias", 1))
                 except (ValueError, TypeError):
@@ -1025,14 +1141,18 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
                         numero = obter_proximo_numero(conn, mes_iso)
                         cur = conn.execute(
                             """
-                            INSERT INTO registros (numero, data_hora, nome, faa, medico, clinica, exames, incidencias, tecnico)
-                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            INSERT INTO registros (numero, data_hora, nome, faa, medico, clinica, exames, incidencias, tecnico, data_nascimento, sexo, mwl_status)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDENTE')
                             """,
-                            (numero, data_hora, nome, faa, medico, clinica, exames, incidencias, tecnico),
+                            (numero, data_hora, nome, faa, medico, clinica, exames, incidencias, tecnico, data_nascimento, sexo),
                         )
                         conn.commit()
                         novo = conn.execute(
-                            "SELECT id, numero, data_hora, nome, faa, medico, clinica, exames, incidencias, tecnico FROM registros WHERE id = ?",
+                            """
+                            SELECT id, numero, data_hora, nome, faa, medico, clinica, exames, incidencias, tecnico,
+                                   data_nascimento, sexo, mwl_status
+                            FROM registros WHERE id = ?
+                            """,
                             (cur.lastrowid,),
                         ).fetchone()
                         prox = obter_proximo_numero(conn, mes_iso)
@@ -1168,6 +1288,37 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
         rota = urllib.parse.urlsplit(self.path).path
         try:
             body = self._ler_json()
+
+            if rota == "/api/admin/mwl/config":
+                if not self._exigir_admin():
+                    return
+                cfg = salvar_config_mwl(body)
+                st = MINI_RIS.iniciar(cfg)
+                self._enviar_json({"ok": True, "mwl": st})
+                return
+
+            m_mwl = re.match(r"^/api/registros/(\d+)/mwl-status$", rota)
+            if m_mwl:
+                reg_id = int(m_mwl.group(1))
+                novo_status = str(body.get("mwl_status", "")).strip().upper()
+                if novo_status not in ("PENDENTE", "REALIZADO"):
+                    self._enviar_json({"ok": False, "erro": "Status inválido (use PENDENTE ou REALIZADO)."}, HTTPStatus.BAD_REQUEST)
+                    return
+                with DB_LOCK:
+                    conn = abrir_conexao()
+                    try:
+                        cur = conn.execute(
+                            "UPDATE registros SET mwl_status = ?, atualizado_em = ? WHERE id = ? AND excluido = 0",
+                            (novo_status, agora_iso(), reg_id),
+                        )
+                        if cur.rowcount == 0:
+                            self._enviar_json({"ok": False, "erro": "Registro não encontrado."}, HTTPStatus.NOT_FOUND)
+                            return
+                        conn.commit()
+                    finally:
+                        conn.close()
+                self._enviar_json({"ok": True, "id": reg_id, "mwl_status": novo_status})
+                return
 
             m_reg = re.match(r"^/api/registros/(\d+)$", rota)
             if m_reg:
@@ -1335,6 +1486,7 @@ def main():
         return
 
     info = inicializar_banco()
+    mwl_st = MINI_RIS.iniciar(ler_config_mwl())
     print("=" * 60)
     print(f"  UPA 24 H - Eugênio de Melo — Prefeitura de São José dos Campos/SP ({APP_VERSION})")
     print("=" * 60)
@@ -1343,7 +1495,14 @@ def main():
         print(f"  Excel importado: {info['importados']} registros trazidos de '{EXCEL_ORIGEM.name}'")
     if info["backup"]:
         print(f"  Backup diário  : {info['backup']}")
-    print(f"  Endereço       : {url}")
+    if mwl_st["rodando"]:
+        mc = mwl_st["config"]
+        print(f"  Mini-RIS MWL   : ATIVO em {mc['host']}:{mc['porta']} (AE Title: {mc['ae_title']} | Mod: {mc['modalidade']})")
+    elif mwl_st["erro"]:
+        print(f"  Mini-RIS MWL   : ERRO ({mwl_st['erro']})")
+    else:
+        print("  Mini-RIS MWL   : DESATIVADO")
+    print(f"  Endereço Web   : {url}")
     print("  Para encerrar  : feche esta janela ou pressione Ctrl+C")
     print("=" * 60)
 
@@ -1357,6 +1516,7 @@ def main():
     except KeyboardInterrupt:
         print("\nEncerrando servidor com segurança...")
     finally:
+        MINI_RIS.parar()
         server.server_close()
 
 

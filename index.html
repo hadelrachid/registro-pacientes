@@ -14,7 +14,7 @@
       <div class="logo"><img src="img/logo.png" alt="Brasão de São José dos Campos"></div>
       <div class="header-text">
         <h1>UPA 24 H - Eugênio de Melo</h1>
-        <p>Prefeitura de São José dos Campos/SP · Registro, consulta, dashboard e administração · <strong>v1.0.2</strong></p>
+        <p>Prefeitura de São José dos Campos/SP · Registro, consulta, dashboard e administração · <strong>v1.1.0</strong></p>
       </div>
     </div>
 
@@ -77,6 +77,19 @@
             <div class="field">
               <label for="incidencias">Nº de Incidência <span class="req">*</span></label>
               <input id="incidencias" name="incidencias" type="number" min="1" step="1" value="1" required>
+            </div>
+            <div class="field">
+              <label for="dataNascimento">Data de Nascimento <small class="dica-campo">(opcional · Worklist DICOM)</small></label>
+              <input id="dataNascimento" name="dataNascimento" type="date">
+            </div>
+            <div class="field">
+              <label for="sexo">Sexo <small class="dica-campo">(opcional · Worklist DICOM)</small></label>
+              <select id="sexo" name="sexo">
+                <option value="">— Opcional —</option>
+                <option value="M">M — Masculino</option>
+                <option value="F">F — Feminino</option>
+                <option value="O">O — Outro</option>
+              </select>
             </div>
             <div class="field">
               <label for="medico">Médico Solicitante <span class="req">*</span></label>
@@ -246,6 +259,7 @@
           <div class="admin-subabas" role="group" aria-label="Sub-abas do administrador">
             <button type="button" data-subaba="cadastros" class="ativa">📋 Cadastros</button>
             <button type="button" data-subaba="estudo">📈 Área de Estudo &amp; Contabilidade</button>
+            <button type="button" data-subaba="mwl">📡 Mini-RIS (Worklist)</button>
             <button type="button" data-subaba="encerrar">🗄️ Arquivo &amp; Limpeza</button>
           </div>
 
@@ -370,12 +384,81 @@
             </div>
           </div>
 
+          <!-- SUB-ABA: MINI-RIS (DICOM WORKLIST) -->
+          <div id="subabaMwl" class="subaba">
+            <div class="encerrar-box update-box">
+              <div class="mwl-topo">
+                <h3>📡 Mini-RIS — Servidor DICOM Modality Worklist (MWL)</h3>
+                <span id="badgeMwlStatus" class="badge-banco">⏳ Verificando...</span>
+              </div>
+              <p id="mwlResumoInfo" class="encerrar-dica">
+                Compatível com <strong>Vieworks VXvue (DR)</strong> e <strong>Agfa CR 15-X / Agfa NX (CR)</strong>.
+              </p>
+
+              <form id="formMwlConfig" class="mwl-grid">
+                <div class="field">
+                  <label for="mwlAtivo">Serviço Worklist</label>
+                  <select id="mwlAtivo">
+                    <option value="1">🟢 Ativado</option>
+                    <option value="0">🔴 Desativado</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="mwlAeTitle">AE Title do Mini-RIS</label>
+                  <input id="mwlAeTitle" type="text" maxlength="16" value="UPAMWL" required>
+                </div>
+                <div class="field">
+                  <label for="mwlPorta">Porta TCP (DICOM)</label>
+                  <input id="mwlPorta" type="number" min="1024" max="65535" value="4006" required>
+                </div>
+                <div class="field">
+                  <label for="mwlModalidade">Modalidade</label>
+                  <select id="mwlModalidade">
+                    <option value="AUTO">Automático (DX para VXvue / CR para Agfa)</option>
+                    <option value="DX">DX (DR Vieworks VXvue)</option>
+                    <option value="CR">CR (Agfa CR 15-X / NX)</option>
+                    <option value="DR">DR</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="mwlStationAet">Station AE Title <small class="dica-campo">(opcional)</small></label>
+                  <input id="mwlStationAet" type="text" maxlength="16" placeholder="Ex: VXVUE ou AGFANX">
+                </div>
+                <div class="field">
+                  <label for="mwlApenasPendentes">Fila enviada ao DR/CR</label>
+                  <select id="mwlApenasPendentes">
+                    <option value="1">Apenas exames Pendentes (recomendado)</option>
+                    <option value="0">Todos os exames ativos</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="mwlRemoverAcentos">Codificação de Caracteres</label>
+                  <select id="mwlRemoverAcentos">
+                    <option value="0">Latin-1 (ISO_IR 100 — mantém acentos)</option>
+                    <option value="1">ASCII puro (remove acentos)</option>
+                  </select>
+                </div>
+                <div class="field" style="justify-content:flex-end;">
+                  <button type="submit" class="btn-update-aplicar" style="padding:11px 18px;">💾 Salvar e Aplicar Mini-RIS</button>
+                </div>
+              </form>
+
+              <div class="mwl-guia">
+                <strong>📋 Como configurar no console do equipamento:</strong>
+                <ul>
+                  <li><strong>Vieworks VXvue (DR):</strong> vá em <code>Setting → DICOM → MWL</code>, adicione IP <code>127.0.0.1</code>, Porta <code id="guiaPortaVx">4006</code>, AE Title <code id="guiaAetVx">UPAMWL</code> e ative <em>Auto Refresh</em> no painel <em>Scheduled</em>.</li>
+                  <li><strong>Agfa CR 15-X (Agfa NX):</strong> abra o <em>NX Configuration Tool → DICOM / RIS Worklist</em>, aponte para IP <code>127.0.0.1</code>, Porta <code id="guiaPortaAgfa">4006</code> e AE Title <code id="guiaAetAgfa">UPAMWL</code> (Modalidade <code>CR</code> ou <code>Automático</code>).</li>
+                </ul>
+              </div>
+            </div>
+          </div>
+
           <!-- SUB-ABA: ENCERRAR / ARQUIVAR ANO -->
           <div id="subabaEncerrar" class="subaba">
             <div class="encerrar-box update-box">
               <h3>🔄 Atualização do Sistema (GitHub)</h3>
               <p>
-                Versão instalada: <strong id="versaoInstaladaLabel">v1.0.2</strong> ·
+                Versão instalada: <strong id="versaoInstaladaLabel">v1.1.0</strong> ·
                 <span id="statusUpdateLabel" class="update-status">Clique em "Verificar atualização" para consultar o GitHub.</span>
               </p>
               <div id="notasUpdateBox" class="update-notas" style="display:none;"></div>

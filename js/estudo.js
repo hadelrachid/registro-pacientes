@@ -24,10 +24,13 @@ document.querySelectorAll('.admin-subabas button').forEach(btn => {
     const alvo = btn.dataset.subaba;
     document.getElementById('subabaCadastros')?.classList.toggle('ativa', alvo === 'cadastros');
     document.getElementById('subabaEstudo')?.classList.toggle('ativa', alvo === 'estudo');
+    document.getElementById('subabaMwl')?.classList.toggle('ativa', alvo === 'mwl');
     document.getElementById('subabaEncerrar')?.classList.toggle('ativa', alvo === 'encerrar');
 
     if (alvo === 'estudo') {
       atualizarAreaEstudo();
+    } else if (alvo === 'mwl') {
+      carregarConfigMwl();
     } else if (alvo === 'encerrar') {
       preencherAnosEncerrar();
     }
@@ -643,5 +646,72 @@ document.getElementById('btnAplicarUpdate')?.addEventListener('click', async () 
     btnApl.disabled = false;
   } finally {
     btnApl.textContent = '⬇️ Atualizar agora';
+  }
+});
+
+/* ===== MINI-RIS (DICOM WORKLIST) ===== */
+function renderStatusMwl(mwl) {
+  const badge = document.getElementById('badgeMwlStatus');
+  const resumo = document.getElementById('mwlResumoInfo');
+  if (!mwl || !badge) return;
+  const cfg = mwl.config || {};
+
+  if (mwl.rodando) {
+    badge.className = 'badge-banco conectado';
+    badge.textContent = `🟢 Ativo em ${cfg.host}:${cfg.porta} (${cfg.ae_title})`;
+  } else if (mwl.erro) {
+    badge.className = 'badge-banco';
+    badge.textContent = `🔴 Erro: ${mwl.erro}`;
+  } else {
+    badge.className = 'badge-banco';
+    badge.textContent = '⚪ Desativado';
+  }
+
+  if (resumo) {
+    const ult = mwl.ultima_consulta ? ` · Última consulta do DR/CR: ${mwl.ultima_consulta} (${mwl.total_consultas} no total)` : ' · Nenhuma consulta recebida nesta sessão';
+    resumo.innerHTML = `Compatível com <strong>Vieworks VXvue (DR)</strong> e <strong>Agfa CR 15-X / Agfa NX (CR)</strong>${escapeHtml(ult)}.`;
+  }
+
+  document.getElementById('mwlAtivo').value = cfg.ativo ? '1' : '0';
+  document.getElementById('mwlAeTitle').value = cfg.ae_title || 'UPAMWL';
+  document.getElementById('mwlPorta').value = cfg.porta || 4006;
+  document.getElementById('mwlModalidade').value = cfg.modalidade || 'AUTO';
+  document.getElementById('mwlStationAet').value = cfg.station_aet || '';
+  document.getElementById('mwlApenasPendentes').value = cfg.apenas_pendentes ? '1' : '0';
+  document.getElementById('mwlRemoverAcentos').value = cfg.remover_acentos ? '1' : '0';
+
+  ['guiaPortaVx', 'guiaPortaAgfa'].forEach(id => { const el = document.getElementById(id); if (el) el.textContent = cfg.porta || 4006; });
+  ['guiaAetVx', 'guiaAetAgfa'].forEach(id => { const el = document.getElementById(id); if (el) el.textContent = cfg.ae_title || 'UPAMWL'; });
+}
+
+async function carregarConfigMwl() {
+  try {
+    const res = await api('/api/admin/mwl/config');
+    renderStatusMwl(res.mwl);
+  } catch (err) {
+    mostrarMsg('Erro ao carregar configuração Mini-RIS: ' + err.message, 'erro');
+  }
+}
+
+document.getElementById('formMwlConfig')?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const payload = {
+    ativo: document.getElementById('mwlAtivo').value === '1',
+    ae_title: document.getElementById('mwlAeTitle').value.trim().toUpperCase(),
+    porta: Number(document.getElementById('mwlPorta').value),
+    modalidade: document.getElementById('mwlModalidade').value,
+    station_aet: document.getElementById('mwlStationAet').value.trim().toUpperCase(),
+    apenas_pendentes: document.getElementById('mwlApenasPendentes').value === '1',
+    remover_acentos: document.getElementById('mwlRemoverAcentos').value === '1'
+  };
+  try {
+    const res = await api('/api/admin/mwl/config', {
+      method: 'PUT',
+      body: JSON.stringify(payload)
+    });
+    renderStatusMwl(res.mwl);
+    mostrarMsg('Configuração do Mini-RIS (DICOM Worklist) salva e aplicada!', 'ok');
+  } catch (err) {
+    mostrarMsg('Erro ao salvar Mini-RIS: ' + err.message, 'erro');
   }
 });

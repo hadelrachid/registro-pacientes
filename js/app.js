@@ -534,13 +534,15 @@ form.addEventListener('submit', async (e) => {
     return;
   }
   const dados = {
-    nome:        document.getElementById('nome').value.trim().toUpperCase(),
-    faa:         document.getElementById('faa').value.trim().toUpperCase(),
-    incidencias: Number(incidenciasInput.value),
-    medico:      document.getElementById('medico').value.toUpperCase(),
-    clinica:     document.getElementById('clinica').value.toUpperCase(),
-    exames:      examesSelecionadosForm.join(', ').toUpperCase(),
-    tecnico:     document.getElementById('tecnico').value.trim().toUpperCase()
+    nome:            document.getElementById('nome').value.trim().toUpperCase(),
+    faa:             document.getElementById('faa').value.trim().toUpperCase(),
+    incidencias:     Number(incidenciasInput.value),
+    data_nascimento: document.getElementById('dataNascimento')?.value || '',
+    sexo:            document.getElementById('sexo')?.value || '',
+    medico:          document.getElementById('medico').value.toUpperCase(),
+    clinica:         document.getElementById('clinica').value.toUpperCase(),
+    exames:          examesSelecionadosForm.join(', ').toUpperCase(),
+    tecnico:         document.getElementById('tecnico').value.trim().toUpperCase()
   };
   if (!dados.nome || !dados.faa || !dados.medico || !dados.clinica || !dados.tecnico) {
     mostrarMsg('Preencha todos os campos obrigatórios.', 'erro');
@@ -650,7 +652,8 @@ function render() {
             ${editando
               ? `<button class="btn-salvar" data-acao="salvar">Salvar</button>
                  <button class="btn-cancelar" data-acao="cancelar">Cancelar</button>`
-              : `<button class="btn-editar" data-acao="editar">Editar</button>
+              : `<button class="${r.mwl_status === 'REALIZADO' ? 'btn-mwl-ok' : 'btn-mwl-pendente'}" data-acao="mwl" data-mwl="${escapeHtml(r.mwl_status || 'PENDENTE')}" title="Status na fila Worklist DICOM (clique para alternar)">${r.mwl_status === 'REALIZADO' ? '✅ MWL' : '⏳ MWL'}</button>
+                 <button class="btn-editar" data-acao="editar">Editar</button>
                  <button class="btn-excluir" data-acao="excluir">Excluir</button>`}
           </div>
         </td>
@@ -677,6 +680,19 @@ corpo.addEventListener('click', async (e) => {
   } else if (acao === 'excluir') {
     if (confirm('Excluir este registro da listagem? (Fica preservado no histórico interno do SQLite)')) {
       await excluirLinha(id);
+    }
+  } else if (acao === 'mwl') {
+    const atual = btn.dataset.mwl || 'PENDENTE';
+    const proximo = atual === 'REALIZADO' ? 'PENDENTE' : 'REALIZADO';
+    try {
+      await api('/api/registros/' + id + '/mwl-status', {
+        method: 'PUT',
+        body: JSON.stringify({ mwl_status: proximo })
+      });
+      await recarregarRegistros();
+      mostrarMsg(`Status Worklist alterado para ${proximo}.`, 'ok');
+    } catch (err) {
+      mostrarMsg('Erro ao alterar status Worklist: ' + err.message, 'erro');
     }
   }
 });
