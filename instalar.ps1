@@ -1,5 +1,6 @@
 ﻿param(
-    [switch]$Silent
+    [switch]$Silent,
+    [switch]$Producao
 )
 
 $ErrorActionPreference = 'Stop'
@@ -91,6 +92,23 @@ if (-not $dicomOk) {
     Write-Host "      Bibliotecas DICOM instaladas em .\python\Lib\site-packages (OK)" -ForegroundColor Green
 } else {
     Write-Host "      Bibliotecas DICOM ja instaladas (OK)" -ForegroundColor Green
+}
+
+if ($Producao) {
+    Write-Host "      Modo -Producao: removendo artefatos de teste/CLI dispensaveis das bibliotecas DICOM..." -ForegroundColor DarkCyan
+    $remover = @(
+        (Join-Path $SitePackages 'pynetdicom\tests'),
+        (Join-Path $SitePackages 'pynetdicom\apps'),
+        (Join-Path $SitePackages 'pynetdicom\benchmarks'),
+        (Join-Path $SitePackages 'pydicom\data\test_files'),
+        (Join-Path $SitePackages 'pydicom\sr'),
+        (Join-Path $SitePackages 'bin')
+    )
+    foreach ($alvo in $remover) {
+        if (Test-Path $alvo) {
+            Remove-Item -Path $alvo -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
 }
 
 # Validação final do ambiente Python embutido

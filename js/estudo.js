@@ -498,7 +498,7 @@ function preencherAnosEncerrar() {
 document.getElementById('btnBaixarZipAntes')?.addEventListener('click', () => {
   const ano = document.getElementById('selectAnoEncerrar')?.value;
   if (!ano) { alert('Selecione um ano.'); return; }
-  window.location.href = '/api/exportar/ano-zip?ano=' + encodeURIComponent(ano);
+  baixarArquivoAutenticado('/api/exportar/ano-zip?ano=' + encodeURIComponent(ano), `Relatorios_Anual_${ano}.zip`);
 });
 
 document.getElementById('btnExecutarEncerramento')?.addEventListener('click', async () => {

@@ -436,7 +436,7 @@ function exportarExcel() {
   if (tec) params.set('tecnico', tec);
   if (cli) params.set('clinica', cli);
 
-  window.location.href = '/api/exportar/excel?' + params.toString();
+  baixarArquivoAutenticado('/api/exportar/excel?' + params.toString(), 'Relatorio_Radiologia.xlsx');
 }
 
 function exportarAnoZip() {
@@ -466,7 +466,7 @@ function exportarAnoZip() {
     ano = escolhido.trim();
   }
 
-  window.location.href = '/api/exportar/ano-zip?ano=' + encodeURIComponent(ano);
+  baixarArquivoAutenticado('/api/exportar/ano-zip?ano=' + encodeURIComponent(ano), `Relatorios_Anual_${ano}.zip`);
 }
 
 document.getElementById('btnImprimir')?.addEventListener('click', imprimirRelatorio);

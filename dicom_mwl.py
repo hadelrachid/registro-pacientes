@@ -183,8 +183,8 @@ def _montar_dataset_mwl(
     accession = _gerar_accession(reg)
     reg_id = int(reg.get("id") or 1)
 
-    # Paciente (tags Type 2 sempre presentes)
-    ds.PatientID = _limpar_texto_dicom(reg.get("faa", "") or str(reg_id), rem, 64)
+    # Paciente (tags Type 2 sempre presentes; PatientID sempre ASCII estável)
+    ds.PatientID = _limpar_texto_dicom(reg.get("faa", "") or str(reg_id), True, 64)
     ds.PatientName = _limpar_texto_dicom(reg.get("nome", ""), rem, 64)
     ds.PatientBirthDate = _formatar_data_nasc_dicom(reg.get("data_nascimento", ""))
     sexo = str(reg.get("sexo", "")).strip().upper()

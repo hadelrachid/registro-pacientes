@@ -100,6 +100,42 @@ async function api(url, opts = {}) {
   return data;
 }
 
+async function baixarArquivoAutenticado(url, nomeFallback = 'download') {
+  try {
+    const headers = {};
+    if (adminToken) headers['X-Admin-Token'] = adminToken;
+    if (operadorToken) headers['X-Operador-Token'] = operadorToken;
+    const res = await fetch(url, { headers });
+    if (!res.ok) {
+      let msgErro = 'Erro ao baixar arquivo (HTTP ' + res.status + ').';
+      try {
+        const j = await res.json();
+        if (j && j.requer_plantao) {
+          definirOperadorSessao('', null);
+          abrirModalPlantao();
+        }
+        if (j && j.erro) msgErro = j.erro;
+      } catch (e) {}
+      mostrarMsg(msgErro, 'erro');
+      return;
+    }
+    const blob = await res.blob();
+    const disp = res.headers.get('Content-Disposition') || '';
+    const mNome = disp.match(/filename="([^"]+)"/i);
+    const nome = (mNome && mNome[1]) || nomeFallback;
+    const blobUrl = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = blobUrl;
+    a.download = nome;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(blobUrl), 2000);
+  } catch (err) {
+    mostrarMsg('Falha no download: ' + err.message, 'erro');
+  }
+}
+
 function mostrarMsg(texto, tipo = 'ok') {
   msg.className = 'msg ' + tipo;
   msg.textContent = texto;
@@ -274,6 +310,7 @@ formPlantaoLogin?.addEventListener('submit', async (e) => {
     if (res.operador?.perfil === 'TECNICO' && tecnicoInput) {
       tecnicoInput.value = res.operador.nome;
     }
+    await recarregarRegistros();
     mostrarMsg(`Plantão iniciado para ${res.operador.nome} (sessão válida por ${res.duracao_horas}h).`, 'ok');
   } catch (err) {
     if (modalPlantaoErro) {
@@ -288,20 +325,25 @@ btnSairPlantao?.addEventListener('click', async () => {
     await api('/api/plantao/logout', { method: 'POST', body: '{}' });
   } catch (e) {}
   definirOperadorSessao('', null);
+  if (plantaoConfig.exigir_login && !adminAutenticado) {
+    registros = [];
+    totalEl.textContent = '0';
+    render();
+    abrirModalPlantao();
+  }
   mostrarMsg('Plantão encerrado nesta estação.', 'ok');
 });
 
 /* ===== CARREGAMENTO INICIAL ===== */
 async function carregarTudo() {
   try {
-    const [statusData, identData, adminData, plantaoData, cadAtivosData, cadTodosData, regData] = await Promise.all([
+    const [statusData, identData, adminData, plantaoData, cadAtivosData, cadTodosData] = await Promise.all([
       api('/api/status'),
       api('/api/identidade'),
       api('/api/admin/status'),
       api('/api/plantao/status'),
       api('/api/cadastros'),
-      api('/api/cadastros?todos=1'),
-      api('/api/registros')
+      api('/api/cadastros?todos=1')
     ]);
 
     setStatusConectado(statusData);
@@ -311,21 +353,27 @@ async function carregarTudo() {
 
     plantaoConfig = plantaoData.config || { exigir_login: false, duracao_horas: 24, exigir_admin_excluir: false };
     definirOperadorSessao(plantaoData.autenticado ? operadorToken : '', plantaoData.operador || null);
-    if (plantaoConfig.exigir_login && !plantaoData.autenticado && !adminData.autenticado) {
-      abrirModalPlantao();
-    }
 
     cadastrosAtivos = cadAtivosData.cadastros;
     cadastrosTodos = cadTodosData.cadastros;
-    registros = regData.registros;
-    numero.textContent = regData.proximo_numero;
-    totalEl.textContent = registros.length;
-
     preencherSelects();
     renderMultiExames();
+    renderCadastros();
+
+    const podeLerRegistros = !plantaoConfig.exigir_login || plantaoData.autenticado || adminData.autenticado;
+    if (podeLerRegistros) {
+      const regData = await api('/api/registros');
+      registros = regData.registros;
+      numero.textContent = regData.proximo_numero;
+      totalEl.textContent = registros.length;
+    } else {
+      registros = [];
+      totalEl.textContent = '0';
+      abrirModalPlantao();
+    }
+
     preencherFiltros();
     render();
-    renderCadastros();
 
     if (typeof preencherFiltrosDash === 'function') {
       preencherFiltrosDash();
@@ -385,7 +433,7 @@ btnBackupAgora.addEventListener('click', async () => {
 
 btnBaixarDb.addEventListener('click', () => {
   if (!conectado) return;
-  window.location.href = '/api/backup/download';
+  baixarArquivoAutenticado('/api/backup/download', 'radiologia_backup.db');
 });
 
 /* ===== ABAS ===== */
@@ -937,6 +985,7 @@ formAdminLogin.addEventListener('submit', async (e) => {
     adminSenhaPadrao = !!res.senha_padrao;
     definirAdminSessao(res.token, true);
     await recarregarCadastros();
+    await recarregarRegistros();
     mostrarMsg('Login de administrador realizado.', 'ok');
   } catch (err) {
     mostrarMsg(err.message, 'erro');

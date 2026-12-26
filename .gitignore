@@ -7,6 +7,7 @@ __pycache__/
 data/*.db
 data/*.db-wal
 data/*.db-shm
+data/.servidor.lock
 data/logo_custom.png
 data/backups/
 data/arquivos/
@@ -19,3 +20,4 @@ data/arquivos/
 # Arquivos de contexto gerados localmente pelo Update-Project
 project.txt
 registro-pacientes.txt
+img/Registro de Radiologia_ Inovação Digital.png

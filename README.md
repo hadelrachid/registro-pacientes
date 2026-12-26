@@ -46,7 +46,7 @@ Mantivemos a arquitetura intencionalmente enxuta para facilitar a manutenção e
 
 ---
 
-## O que o sistema já faz (`v1.3.1`)
+## O que o sistema já faz (`v1.3.2`)
 
 ### 1. Identidade Visual Configurável (White-Label para qualquer Unidade)
 * **Título, Subtítulo e Logotipo personalizáveis** diretamente em **🔐 Admin → 🗄️ Arquivo & Limpeza** (sem editar código).
@@ -87,7 +87,7 @@ Para proteger os **dados sensíveis de saúde dos pacientes** (nome completo, FA
   * **Agenda (autenticação humana por plantão):** técnicos (`TECNICO`) e recepção (`RECEPCAO`) fazem login **uma única vez no início do plantão** (sessão configurável de **6h, 8h, 12h ou 24h**, sem pedir senha a cada paciente). O nome do técnico logado é pré-preenchido automaticamente nos registros e gravado na trilha imutável de auditoria (`registro_eventos`).
   * **Equipamentos CR/DR (identificação técnica DICOM):** o **Agfa CR 15-X** e o **Vieworks VXvue** continuam consultando a Worklist DICOM automaticamente via **Calling AE Title / Modo Restrito**, sem nunca exigir senha humana.
 * **Acessibilidade nos campos de senha (`v1.3.1`):** todos os campos de senha possuem botão **olhinho (`👁️` / `🙈`)** para visualizar o que foi digitado e **alerta automático de `CAPS LOCK`**, evitando bloqueios acidentais durante plantões corridos.
-* **Proteção contra acesso indevido:** senhas armazenadas com hash seguro (`PBKDF2-HMAC-SHA256`), bloqueio temporário após 5 tentativas inválidas (`HTTP 429`), opção para restringir a exclusão de registros somente ao Administrador, revogação instantânea de sessão ao trocar PIN/desativar operador e **trilha de auditoria protegida por triggers imutáveis no SQLite**.
+* **Proteção contra acesso indevido (`v1.3.2`):** quando o Login de Plantão está ativado, todas as rotas de leitura (`GET /api/registros`), exportação (`Excel`/`ZIP`) e backup ficam protegidas por sessão autenticada (e o download completo do `.db` fica restrito ao Administrador). Senhas usam hash seguro (`PBKDF2-HMAC-SHA256`), bloqueio temporário após 5 tentativas inválidas (`HTTP 429`), revogação instantânea de sessão ao trocar PIN/desativar operador e **trilha de auditoria protegida por triggers imutáveis no SQLite**.
 
 ---
 

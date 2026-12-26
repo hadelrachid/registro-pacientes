@@ -55,7 +55,7 @@ LOGO_CUSTOM_PATH = DATA_DIR / "logo_custom.png"
 LOGO_PADRAO_PATH = BASE_DIR / "img" / "logo.png"
 EXCEL_ORIGEM = DATA_DIR / "REGISTRO DE PACIENTES.xlsx"
 
-APP_VERSION = "v1.3.1"
+APP_VERSION = "v1.3.2"
 IDENTIDADE_PADRAO = {
     "titulo": "UPA 24 H - Eugênio de Melo",
     "subtitulo": "Prefeitura de São José dos Campos/SP",
@@ -1149,6 +1149,8 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
                 return
 
             if rota == "/api/registros":
+                if not self._exigir_operador():
+                    return
                 with DB_LOCK:
                     conn = abrir_conexao()
                     try:
@@ -1334,6 +1336,8 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
                 return
 
             if rota == "/api/exportar/ano-zip":
+                if not self._exigir_operador():
+                    return
                 ano = (qs.get("ano", [""])[0] or "").strip()
                 with DB_LOCK:
                     conn = abrir_conexao()
@@ -1384,6 +1388,8 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
                 return
 
             if rota == "/api/exportar/excel":
+                if not self._exigir_operador():
+                    return
                 mes = (qs.get("mes", [""])[0] or "").strip()
                 tec = (qs.get("tecnico", [""])[0] or "").strip()
                 cli = (qs.get("clinica", [""])[0] or "").strip()
@@ -1433,6 +1439,9 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
                 return
 
             if rota == "/api/backup/download":
+                if ler_config_plantao().get("exigir_login", False):
+                    if not self._exigir_admin():
+                        return
                 with DB_LOCK:
                     fd, tmp_name = tempfile.mkstemp(suffix=".db")
                     os.close(fd)
@@ -1460,7 +1469,7 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
 
             self._servir_arquivo_estatico(rota)
         except Exception as e:
-            self._enviar_json({"ok": False, "erro": str(e)}, HTTPStatus.INTERNAL_SERVER_ERROR)
+            self._erro_interno(e)
 
     # ---------- POST ----------
     def do_POST(self):
@@ -2157,6 +2166,8 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
                 return
 
             if rota == "/api/backup":
+                if not self._exigir_operador():
+                    return
                 destino = criar_backup(manual=True)
                 self._enviar_json({
                     "ok": True,
@@ -2444,10 +2455,14 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
                 return
 
             self._enviar_json({"ok": False, "erro": "Rota não encontrada."}, HTTPStatus.NOT_FOUND)
+        except PayloadTooLargeError as e:
+            self._enviar_json({"ok": False, "erro": str(e)}, HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
+        except json.JSONDecodeError:
+            self._enviar_json({"ok": False, "erro": "JSON inválido no corpo da requisição."}, HTTPStatus.BAD_REQUEST)
         except sqlite3.IntegrityError:
             self._enviar_json({"ok": False, "erro": "Já existe um item com esse nome."}, HTTPStatus.CONFLICT)
         except Exception as e:
-            self._enviar_json({"ok": False, "erro": str(e)}, HTTPStatus.INTERNAL_SERVER_ERROR)
+            self._erro_interno(e)
 
     # ---------- DELETE ----------
     def do_DELETE(self):

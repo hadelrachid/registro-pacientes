@@ -484,6 +484,12 @@ class TestSistemaRadiologia(unittest.TestCase):
         self.assertEqual(ctx.exception.code, 401)
         self.assertTrue(json.loads(ctx.exception.read().decode()).get("requer_plantao"))
 
+        # Proteção das rotas GET de leitura/exportação/backup quando Login de Plantão está ativo
+        for rota_prot in ("/api/registros", "/api/exportar/excel", "/api/backup/download"):
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                self._req(rota_prot)
+            self.assertEqual(ctx.exception.code, 401, f"Esperado 401 em {rota_prot}")
+
         # Login de Plantão do operador
         st, _, raw = self._req("/api/plantao/login", "POST", {"usuario": "rachid", "senha": "4321"})
         self.assertEqual(st, 200)
@@ -500,6 +506,17 @@ class TestSistemaRadiologia(unittest.TestCase):
         )
         self.assertEqual(st, 201)
         reg_id = json.loads(raw.decode())["registro"]["id"]
+
+        # Operador logado consegue ler registros e exportar Excel, mas baixar .db exige Admin
+        st, _, _ = self._req("/api/registros", extra_headers={"X-Operador-Token": op_token})
+        self.assertEqual(st, 200)
+        st, _, _ = self._req("/api/exportar/excel", extra_headers={"X-Operador-Token": op_token})
+        self.assertEqual(st, 200)
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            self._req("/api/backup/download", extra_headers={"X-Operador-Token": op_token})
+        self.assertEqual(ctx.exception.code, 401)
+        st, _, _ = self._req("/api/backup/download", token=token_adm)
+        self.assertEqual(st, 200)
 
         # Auditoria deve registrar o operador real
         st, _, raw = self._req("/api/admin/auditoria?limit=10", token=token_adm)
