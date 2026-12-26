@@ -46,7 +46,7 @@ Mantivemos a arquitetura intencionalmente enxuta para facilitar a manutenção e
 
 ---
 
-## O que o sistema já faz (`v1.3.0`)
+## O que o sistema já faz (`v1.3.1`)
 
 ### 1. Identidade Visual Configurável (White-Label para qualquer Unidade)
 * **Título, Subtítulo e Logotipo personalizáveis** diretamente em **🔐 Admin → 🗄️ Arquivo & Limpeza** (sem editar código).
@@ -68,7 +68,7 @@ Mantivemos a arquitetura intencionalmente enxuta para facilitar a manutenção e
   * **Agfa CR 15-X / Agfa NX (CR)** — `Modality=CR`, `AGFA_CR15`, `CR_AGFA15X` (responde `CR` mesmo em consultas sem `Modality`).
 * Sem limite arbitrário de pendentes (testado com **>500 registros**), filtro AND de `ScheduledStationName`, busca parcial `PersonName` (`MARIA^*`), opção de **1 etapa `SPS` por exame** ou agrupado, `OperatorsName` correto para o técnico e **log ao vivo de conexões DICOM** no painel Admin.
 * **Diagnóstico de Conexão (Semáforo 🟢/🟡/🔴) no Admin:** botão **🩺 Testar Conexão** com auto-teste DICOM `C-ECHO` no Mini-RIS + verificação TCP/DICOM em qualquer IP/Porta do CR ou DR, informando a causa exata de falhas (timeout, firewall, porta fechada) e garantindo operação independente do Livro Digital.
-* **Simulador Visual Paralelo DR/CR (`abrir-simulador-dr-cr.bat` / `simulador_console.py` / `simulador/index.html`):** abre uma interface web própria (`http://127.0.0.1:8085`) simulando **Vieworks VXvue (`DX`)** e **Agfa CR 15-X (`CR`)**, com Worklist real (`C-FIND`), Auto-Refresh, preenchimento automático da janela de registro/exposição ao clicar no paciente, teste de estresse (20x) e escuta `C-ECHO` na porta `11112` para validar o semáforo do Admin.
+* **Simulador Visual Paralelo DR/CR (`abrir-simulador-dr-cr.bat` / `simulador_console.py` / `simulador/index.html`):** pode ser aberto com 1 clique pelo botão **🖥️ Abrir Simulador DR/CR** na aba Admin ou executando `abrir-simulador-dr-cr.bat` (`http://127.0.0.1:8085`). Simula em tempo real o **Vieworks VXvue (`DX`)** — incluindo tela de **Exposure Mode** com mapa anatômico, parâmetros APR (`kVp`/`mAs`), aquisição simulada e overlays DICOM — e o **Agfa CR 15-X (`CR`)**, com Worklist real (`C-FIND`), Auto-Refresh, preenchimento automático dos dados do paciente ao clicar, teste de estresse (20x) e escuta `C-ECHO` na porta `11112` para validar o semáforo de diagnóstico do Admin.
 * **Simulador CLI (`simulador_dr_cr.py` / `simular-dr-cr.bat`):** validação estrita automatizada de `C-ECHO`, `C-FIND`, filtros AND e 20 conexões simultâneas.
 
 ### 4. Dashboards Gerenciais, Área de Estudo & Relatórios
@@ -79,12 +79,15 @@ Mantivemos a arquitetura intencionalmente enxuta para facilitar a manutenção e
 * **Exportação Excel (`.xlsx`) formatada para impressão A4** + **Pacote Anual (`.zip`)** com 1 planilha por mês + consolidado anual.
 * **Painel Admin (`🔐 Admin`):** protegido por senha (`PBKDF2-HMAC-SHA256`), com gestão de cadastros, configuração do Mini-RIS, fechamento anual, limpeza de emergência do mês e **atualização automática via GitHub Releases** (preservando `data/` e `python/`).
 
-### 5. Login de Plantão & Operadores (Opcional — Arquitetura UPA 24h)
-* Ativável em **🔐 Admin → 🪪 Plantão** (vem **desativado por padrão** para facilitar os testes iniciais em estação única).
-* **Separação arquitetural obrigatória:**
-  * **Agenda (autenticação humana por plantão):** técnicos (`TECNICO`) e recepção (`RECEPCAO`) fazem login **uma única vez no início do plantão** (sessão configurável de **6h, 8h, 12h ou 24h**, sem pedir senha a cada paciente). O nome do técnico logado é pré-preenchido nos registros e gravado automaticamente na trilha de auditoria (`registro_eventos`).
-  * **Equipamentos CR/DR (identificação técnica DICOM):** o **Agfa CR 15-X** e o **Vieworks VXvue** continuam consultando a Worklist DICOM automaticamente via Calling AE Title / Modo Restrito, sem nunca exigir senha humana.
-* Política opcional para restringir a exclusão de registros somente ao Administrador, além de revogação instantânea de sessão ao redefinir PIN ou desativar um operador.
+### 5. Segurança & Proteção de Dados Sensíveis de Pacientes (Login de Plantão)
+Para proteger os **dados sensíveis de saúde dos pacientes** (nome completo, FAA, data de nascimento, exames solicitados e histórico clínico) em estações compartilhadas de pronto-socorro ou rede local, o sistema conta com controle de acesso projetado especificamente para a rotina de uma **UPA 24 horas**:
+
+* **Login de Plantão Opcional (ativável em `🔐 Admin → 🪪 Plantão`):** vem desativado por padrão para facilitar os testes iniciais em estação única e pode ser ativado a qualquer momento pelo administrador.
+* **Separação arquitetural obrigatória (Humano × Equipamento):**
+  * **Agenda (autenticação humana por plantão):** técnicos (`TECNICO`) e recepção (`RECEPCAO`) fazem login **uma única vez no início do plantão** (sessão configurável de **6h, 8h, 12h ou 24h**, sem pedir senha a cada paciente). O nome do técnico logado é pré-preenchido automaticamente nos registros e gravado na trilha imutável de auditoria (`registro_eventos`).
+  * **Equipamentos CR/DR (identificação técnica DICOM):** o **Agfa CR 15-X** e o **Vieworks VXvue** continuam consultando a Worklist DICOM automaticamente via **Calling AE Title / Modo Restrito**, sem nunca exigir senha humana.
+* **Acessibilidade nos campos de senha (`v1.3.1`):** todos os campos de senha possuem botão **olhinho (`👁️` / `🙈`)** para visualizar o que foi digitado e **alerta automático de `CAPS LOCK`**, evitando bloqueios acidentais durante plantões corridos.
+* **Proteção contra acesso indevido:** senhas armazenadas com hash seguro (`PBKDF2-HMAC-SHA256`), bloqueio temporário após 5 tentativas inválidas (`HTTP 429`), opção para restringir a exclusão de registros somente ao Administrador, revogação instantânea de sessão ao trocar PIN/desativar operador e **trilha de auditoria protegida por triggers imutáveis no SQLite**.
 
 ---
 
@@ -109,6 +112,13 @@ python servidor.py
 ```
 Acesse `http://127.0.0.1:8080` (ou clique duas vezes em `iniciar.bat` no Windows; use `iniciar-rede.bat` se quiser liberar acesso na rede local).
 
+### Testando o Mini-RIS com o Simulador Visual DR/CR (sem precisar do equipamento físico)
+Você pode validar toda a comunicação DICOM Worklist (`C-ECHO` + `C-FIND`) no próprio computador antes de ligar no Raio-X real:
+
+1. Inicie o sistema normalmente (`iniciar.bat`).
+2. Abra **🔐 Admin → 📡 Mini-RIS (Worklist)** e clique em **🖥️ Abrir Simulador DR/CR** (ou dê duplo clique em **`abrir-simulador-dr-cr.bat`**).
+3. No simulador (`http://127.0.0.1:8085`), alterne entre **Vieworks VXvue (DR / `DX`)** e **Agfa CR 15-X (`CR`)**, clique em **Atualizar Worklist**, selecione um paciente registrado no Livro Digital e teste a simulação de exposição!
+
 ---
 
 ## Roadmap & Oportunidades para Escalar (Devs são bem-vindos!)
@@ -117,7 +127,7 @@ Queremos evoluir este projeto para que **qualquer UPA, pronto-socorro ou clínic
 
 * [ ] **DICOM MPPS (Modality Performed Procedure Step):** receber automaticamente do DR/CR a confirmação de que o exame foi finalizado e atualizar `mwl_status = 'REALIZADO'` sem intervenção manual.
 * [ ] **Integração com PACS / Orthanc (`C-STORE` / `Q/R`):** vincular estudos finalizados e abrir miniaturas/estudos direto pela aba de consulta.
-* [ ] **Modo Multi-Estação (Rede Local):** recepção cadastra no guichê e o técnico visualiza em tempo real na sala de exames, com autenticação individual por usuário/técnico e log de auditoria.
+* [ ] **Modo Multi-Estação (Rede Local):** sincronização em tempo real entre recepção no guichê e múltiplas salas de exame (autenticação individual por plantão e trilha imutável de auditoria já disponíveis desde a `v1.3.0`).
 * [ ] **Integração HL7 v2 (`ORM^O01`) & APIs de Prontuário (e-SUS / MV / Tasy):** importar pedidos automaticamente do prontuário eletrônico da unidade.
 * [ ] **Modularização do backend (`backend/`):** separar `servidor.py` em camadas menores (`db`, `auth`, `routes`, `backups`) à medida que novas integrações crescerem.
 * [ ] **Internacionalização (PT-BR / EN / ES)** e empacotamento opcional em desktop nativo (**Tauri** ou executável único).
