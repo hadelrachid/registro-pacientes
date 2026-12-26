@@ -1108,5 +1108,51 @@ function forcarMaiusculoInput(el) {
 ['nome', 'faa', 'tecnico'].forEach(id => forcarMaiusculoInput(document.getElementById(id)));
 document.querySelectorAll('.cadastro-form input').forEach(forcarMaiusculoInput);
 
+/* ===== OLHINHO NOS CAMPOS DE SENHA + AVISO CAPS LOCK ===== */
+function ativarOlhoSenhas() {
+  document.querySelectorAll('input[type="password"]').forEach(input => {
+    if (input.dataset.olhoAtivo) return;
+    input.dataset.olhoAtivo = '1';
+
+    const wrap = document.createElement('div');
+    wrap.className = 'senha-wrap';
+    input.parentNode.insertBefore(wrap, input);
+    wrap.appendChild(input);
+
+    const capsTag = document.createElement('span');
+    capsTag.className = 'capslock-tag';
+    capsTag.textContent = 'CAPS LOCK';
+    wrap.appendChild(capsTag);
+
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'btn-ver-senha';
+    btn.setAttribute('aria-label', 'Mostrar ou ocultar senha');
+    btn.setAttribute('aria-pressed', 'false');
+    btn.title = 'Mostrar senha';
+    btn.textContent = '👁️';
+    wrap.appendChild(btn);
+
+    btn.addEventListener('click', () => {
+      const mostrar = input.type === 'password';
+      input.type = mostrar ? 'text' : 'password';
+      btn.setAttribute('aria-pressed', mostrar ? 'true' : 'false');
+      btn.title = mostrar ? 'Ocultar senha' : 'Mostrar senha';
+      btn.textContent = mostrar ? '🙈' : '👁️';
+      input.focus();
+    });
+
+    const atualizarCaps = (e) => {
+      if (typeof e.getModifierState === 'function') {
+        wrap.classList.toggle('capslock-ativo', e.getModifierState('CapsLock'));
+      }
+    };
+    input.addEventListener('keydown', atualizarCaps);
+    input.addEventListener('keyup', atualizarCaps);
+    input.addEventListener('blur', () => wrap.classList.remove('capslock-ativo'));
+  });
+}
+ativarOlhoSenhas();
+
 /* ===== INICIALIZAÇÃO ===== */
 carregarTudo();

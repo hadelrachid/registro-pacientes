@@ -642,6 +642,30 @@ tbody input:focus, tbody select:focus { outline:none; border-color:var(--border-
 .modal-plantao-form { display:flex; flex-direction:column; gap:12px; }
 .modal-plantao-acoes { display:flex; gap:10px; justify-content:flex-end; margin-top:6px; }
 
+/* OLHINHO NOS CAMPOS DE SENHA + AVISO CAPS LOCK */
+.senha-wrap {
+  position:relative; display:flex; align-items:center; width:100%; flex:1 1 auto;
+}
+.senha-wrap input { width:100%; padding-right:42px !important; }
+.senha-wrap .btn-ver-senha {
+  position:absolute; right:6px; top:50%; transform:translateY(-50%);
+  width:30px; height:30px; padding:0; margin:0;
+  display:inline-flex; align-items:center; justify-content:center;
+  background:transparent !important; color:var(--text-dim) !important;
+  border:none !important; border-radius:6px; cursor:pointer;
+  font-size:16px; line-height:1; box-shadow:none !important;
+}
+.senha-wrap .btn-ver-senha:hover { color:var(--gold) !important; background:var(--bg-card) !important; }
+.senha-wrap .btn-ver-senha[aria-pressed="true"] { color:var(--gold) !important; }
+.senha-wrap .capslock-tag {
+  position:absolute; right:38px; top:50%; transform:translateY(-50%);
+  font-size:10px; font-weight:700; padding:2px 6px; border-radius:4px;
+  background:var(--err-bg); color:var(--err-text); pointer-events:none;
+  display:none; white-space:nowrap;
+}
+.senha-wrap.capslock-ativo .capslock-tag { display:inline-block; }
+.senha-wrap.capslock-ativo input { padding-right:108px !important; }
+
 @media (max-width:800px) {
   .operador-form-grid { grid-template-columns:1fr; }
   .filtros { grid-template-columns:1fr 1fr; }
