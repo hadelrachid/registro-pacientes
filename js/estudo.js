@@ -681,6 +681,8 @@ function renderStatusMwl(mwl) {
   document.getElementById('mwlApenasPendentes').value = cfg.apenas_pendentes ? '1' : '0';
   document.getElementById('mwlSpsPorExame').value = cfg.sps_por_exame ? '1' : '0';
   document.getElementById('mwlRemoverAcentos').value = cfg.remover_acentos ? '1' : '0';
+  const elRestr = document.getElementById('mwlModoRestrito');
+  if (elRestr) elRestr.value = cfg.modo_restrito ? '1' : '0';
 
   const dr = cfg.perfil_dr || {};
   const cr = cfg.perfil_cr || {};
@@ -825,6 +827,7 @@ document.getElementById('formMwlConfig')?.addEventListener('submit', async (e) =
     apenas_pendentes: document.getElementById('mwlApenasPendentes').value === '1',
     sps_por_exame: document.getElementById('mwlSpsPorExame').value === '1',
     remover_acentos: document.getElementById('mwlRemoverAcentos').value === '1',
+    modo_restrito: document.getElementById('mwlModoRestrito')?.value === '1',
     perfil_dr: {
       ativo: true,
       modalidade: 'DX',

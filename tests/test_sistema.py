@@ -242,10 +242,20 @@ class TestSistemaRadiologia(unittest.TestCase):
         est = json.loads(raw.decode("utf-8"))
         self.assertGreaterEqual(est["total"], 1)
 
-        # Backup download íntegro SQLite
+        # Backup download íntegro SQLite + validação real de restauração (PRAGMA integrity_check)
         st, _, db_bytes = self._req("/api/backup/download")
         self.assertEqual(st, 200)
         self.assertTrue(db_bytes.startswith(b"SQLite format 3\x00"))
+        import sqlite3
+        bkp_file = pathlib.Path(self._tmpdir.name) / "restore_check.db"
+        bkp_file.write_bytes(db_bytes)
+        conn_bkp = sqlite3.connect(str(bkp_file))
+        try:
+            self.assertEqual(conn_bkp.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+            self.assertGreaterEqual(conn_bkp.execute("SELECT COUNT(*) FROM registros").fetchone()[0], 1)
+            self.assertGreaterEqual(conn_bkp.execute("SELECT COUNT(*) FROM registro_eventos").fetchone()[0], 1)
+        finally:
+            conn_bkp.close()
 
     # 6. Mini-RIS DICOM Worklist (Perfis independentes VXvue DX e Agfa CR, StationName, OperatorsName, SPS individual e >500 pendentes)
     @unittest.skipUnless(DICOM_DISPONIVEL, "pydicom/pynetdicom não instalados")
@@ -337,6 +347,22 @@ class TestSistemaRadiologia(unittest.TestCase):
         self.assertEqual(diag["resultados"][0]["cor"], "verde")
         self.assertEqual(diag["resultados"][1]["cor"], "vermelho")
 
+        # 6g) Modo Restrito DICOM bloqueia Calling AE desconhecido + suporte a >8 exames sem truncamento
+        self._req("/api/admin/mwl/config", "PUT", {"modo_restrito": True, "porta": self.mwl_port}, token=token)
+        self.assertEqual(len(_query("INTRUSO_AE", mod="DX")), 0)
+        self.assertGreaterEqual(len(_query("VXVUE", mod="DX")), 1)
+        self._req("/api/admin/mwl/config", "PUT", {"modo_restrito": False, "porta": self.mwl_port}, token=token)
+
+        dez_exames = ", ".join(f"EXAME_{i}" for i in range(1, 11))
+        self._req("/api/registros", "POST", {
+            "nome": "PACIENTE DEZ EXAMES", "faa": "FAA-10EX", "incidencias": 10,
+            "medico": "DR TESTE", "clinica": "ADULTO", "exames": dez_exames, "tecnico": "RACHID",
+        })
+        itens_10 = _query("VXVUE", mod="DX", nome="PACIENTE DEZ EXAMES*")
+        self.assertEqual(len(itens_10), 1)
+        self.assertEqual(len(itens_10[0].RequestedProcedureCodeSequence), 10)
+        self.assertEqual(len(itens_10[0].ScheduledProcedureStepSequence[0].ScheduledProtocolCodeSequence), 10)
+
     # 7. Identidade Visual (White-label), Status de Execução, Auditoria e Limpeza de Emergência
     def test_07_identidade_auditoria_e_limpar_mes(self):
         token = self._login_admin()
@@ -377,6 +403,22 @@ class TestSistemaRadiologia(unittest.TestCase):
         acoes = {e["acao"] for e in json.loads(raw.decode())["eventos"]}
         self.assertIn("REGISTRO_CRIADO", acoes)
         self.assertIn("STATUS_EXAME_ALTERADO", acoes)
+
+        # Triggers de imutabilidade em registro_eventos (UPDATE e DELETE devem falhar!)
+        import sqlite3
+        conn_im = servidor.abrir_conexao()
+        try:
+            with self.assertRaises(sqlite3.IntegrityError):
+                conn_im.execute("UPDATE registro_eventos SET detalhes = 'adulterado'")
+            with self.assertRaises(sqlite3.IntegrityError):
+                conn_im.execute("DELETE FROM registro_eventos")
+        finally:
+            conn_im.close()
+
+        # Limite de payload JSON (>2 MB -> 413)
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            self._req("/api/registros", "POST", b" " * (2 * 1024 * 1024 + 10))
+        self.assertEqual(ctx.exception.code, 413)
 
         # Limpeza de emergência do mês corrente
         st, _, raw = self._req("/api/admin/limpar-mes", "POST", {}, token=token)

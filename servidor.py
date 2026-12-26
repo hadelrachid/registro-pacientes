@@ -55,19 +55,74 @@ LOGO_CUSTOM_PATH = DATA_DIR / "logo_custom.png"
 LOGO_PADRAO_PATH = BASE_DIR / "img" / "logo.png"
 EXCEL_ORIGEM = DATA_DIR / "REGISTRO DE PACIENTES.xlsx"
 
-APP_VERSION = "v1.2.1"
+APP_VERSION = "v1.2.2"
 IDENTIDADE_PADRAO = {
     "titulo": "UPA 24 H - Eugênio de Melo",
     "subtitulo": "Prefeitura de São José dos Campos/SP",
 }
 MAX_BACKUPS_DIARIOS = 30
 MAX_BACKUPS_MANUAIS = 20
+MAX_JSON_BYTES = 2 * 1024 * 1024  # 2 MB
+ADMIN_TOKEN_TTL_SEG = 8 * 3600    # 8 horas (1 plantão)
+LOGIN_MAX_FALHAS = 5
+LOGIN_BLOQUEIO_SEG = 60
 
 DB_LOCK = threading.RLock()
-ADMIN_TOKENS = set()
+ADMIN_TOKENS = {}       # token -> timestamp expiração
+LOGIN_TENTATIVAS = {}   # ip -> {"falhas": int, "bloqueado_ate": float}
 SENHA_ADMIN_PADRAO = "1234"
 ALLOWED_STATIC_DIRS = {"css", "js", "img"}
 ALLOWED_STATIC_FILES = {"index.html", "favicon.ico"}
+INSTANCE_LOCK_FH = None
+
+
+class PayloadTooLargeError(Exception):
+    pass
+
+
+def adquirir_lock_instancia() -> bool:
+    """Impede duas instâncias simultâneas de servidor.py sobre o mesmo diretório data/."""
+    global INSTANCE_LOCK_FH
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    lock_path = DATA_DIR / ".servidor.lock"
+    fh = open(lock_path, "a+")
+    try:
+        if os.name == "nt":
+            import msvcrt
+            fh.seek(0)
+            msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fh.seek(0)
+        fh.truncate()
+        fh.write(f"{os.getpid()}\n")
+        fh.flush()
+        INSTANCE_LOCK_FH = fh
+        return True
+    except OSError:
+        fh.close()
+        return False
+
+
+def liberar_lock_instancia() -> None:
+    global INSTANCE_LOCK_FH
+    if INSTANCE_LOCK_FH is not None:
+        try:
+            if os.name == "nt":
+                import msvcrt
+                INSTANCE_LOCK_FH.seek(0)
+                msvcrt.locking(INSTANCE_LOCK_FH.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(INSTANCE_LOCK_FH.fileno(), fcntl.LOCK_UN)
+        except OSError:
+            pass
+        try:
+            INSTANCE_LOCK_FH.close()
+        except OSError:
+            pass
+        INSTANCE_LOCK_FH = None
 
 
 def _hash_senha(senha: str, salt_hex: str = None) -> str:
@@ -365,6 +420,18 @@ def inicializar_banco() -> dict:
                 );
                 CREATE INDEX IF NOT EXISTS idx_eventos_data ON registro_eventos(data_hora DESC);
                 CREATE INDEX IF NOT EXISTS idx_eventos_reg ON registro_eventos(registro_id);
+
+                CREATE TRIGGER IF NOT EXISTS trg_eventos_no_update
+                BEFORE UPDATE ON registro_eventos
+                BEGIN
+                    SELECT RAISE(ABORT, 'registro_eventos e imutavel');
+                END;
+
+                CREATE TRIGGER IF NOT EXISTS trg_eventos_no_delete
+                BEFORE DELETE ON registro_eventos
+                BEGIN
+                    SELECT RAISE(ABORT, 'registro_eventos e imutavel');
+                END;
                 """
             )
             conn.commit()
@@ -711,6 +778,7 @@ def salvar_config_mwl(nova_cfg: dict) -> dict:
     combinada["remover_acentos"] = bool(combinada.get("remover_acentos", False))
     combinada["apenas_pendentes"] = bool(combinada.get("apenas_pendentes", True))
     combinada["sps_por_exame"] = bool(combinada.get("sps_por_exame", False))
+    combinada["modo_restrito"] = bool(combinada.get("modo_restrito", False))
     combinada["perfil_dr"] = _sanitizar_perfil_mwl(combinada.get("perfil_dr"), CONFIG_MWL_PADRAO["perfil_dr"])
     combinada["perfil_cr"] = _sanitizar_perfil_mwl(combinada.get("perfil_cr"), CONFIG_MWL_PADRAO["perfil_cr"])
 
@@ -858,12 +926,33 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
         tamanho = int(self.headers.get("Content-Length", "0") or "0")
         if tamanho <= 0:
             return {}
+        if tamanho > MAX_JSON_BYTES:
+            raise PayloadTooLargeError("Corpo JSON excede o limite de 2 MB.")
         bruto = self.rfile.read(tamanho)
         return json.loads(bruto.decode("utf-8"))
 
+    def _erro_interno(self, exc: Exception):
+        ref = secrets.token_hex(4).upper()
+        sys.stderr.write(f"[ERRO {ref}] {type(exc).__name__}: {exc}\n")
+        sys.stderr.flush()
+        self._enviar_json(
+            {"ok": False, "erro": f"Erro interno no servidor (ref: {ref}). Consulte o log local."},
+            HTTPStatus.INTERNAL_SERVER_ERROR,
+        )
+
     def _eh_admin(self) -> bool:
         token = (self.headers.get("X-Admin-Token") or "").strip()
-        return bool(token) and token in ADMIN_TOKENS
+        if not token:
+            return False
+        agora = time.time()
+        with DB_LOCK:
+            exp = ADMIN_TOKENS.get(token)
+            if not exp:
+                return False
+            if agora > exp:
+                ADMIN_TOKENS.pop(token, None)
+                return False
+            return True
 
     def _exigir_admin(self) -> bool:
         if not self._eh_admin():
@@ -1616,6 +1705,14 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
                             """,
                             (numero, data_hora, nome, faa, medico, clinica, exames, incidencias, tecnico, data_nascimento, sexo),
                         )
+                        novo_id = cur.lastrowid
+                        registrar_evento_auditoria(
+                            "REGISTRO_CRIADO",
+                            registro_id=novo_id,
+                            operador=tecnico,
+                            detalhes=f"Nº {numero} · FAA {faa} · Exames: {exames}",
+                            conn=conn,
+                        )
                         conn.commit()
                         novo = conn.execute(
                             """
@@ -1623,16 +1720,8 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
                                    data_nascimento, sexo, mwl_status, status_exame, observacoes
                             FROM registros WHERE id = ?
                             """,
-                            (cur.lastrowid,),
+                            (novo_id,),
                         ).fetchone()
-                        registrar_evento_auditoria(
-                            "REGISTRO_CRIADO",
-                            registro_id=cur.lastrowid,
-                            operador=tecnico,
-                            detalhes=f"Nº {numero} · FAA {faa} · Exames: {exames}",
-                            conn=conn,
-                        )
-                        conn.commit()
                         prox = obter_proximo_numero(conn, mes_iso)
                     finally:
                         conn.close()
@@ -1645,6 +1734,18 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
                 return
 
             if rota == "/api/admin/login":
+                ip_cli = str(self.client_address[0] if self.client_address else "local")
+                agora = time.time()
+                with DB_LOCK:
+                    info_t = LOGIN_TENTATIVAS.get(ip_cli) or {"falhas": 0, "bloqueado_ate": 0.0}
+                    if agora < info_t["bloqueado_ate"]:
+                        rest = int(info_t["bloqueado_ate"] - agora) + 1
+                        self._enviar_json(
+                            {"ok": False, "erro": f"Muitas tentativas inválidas. Aguarde {rest}s para tentar novamente."},
+                            HTTPStatus.TOO_MANY_REQUESTS,
+                        )
+                        return
+
                 senha = str(body.get("senha", ""))
                 with DB_LOCK:
                     conn = abrir_conexao()
@@ -1658,13 +1759,23 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
                     finally:
                         conn.close()
                 if not row or not _verificar_senha(senha, row["valor"]):
+                    with DB_LOCK:
+                        info_t = LOGIN_TENTATIVAS.get(ip_cli) or {"falhas": 0, "bloqueado_ate": 0.0}
+                        info_t["falhas"] += 1
+                        if info_t["falhas"] >= LOGIN_MAX_FALHAS:
+                            info_t["bloqueado_ate"] = time.time() + LOGIN_BLOQUEIO_SEG
+                            info_t["falhas"] = 0
+                        LOGIN_TENTATIVAS[ip_cli] = info_t
                     self._enviar_json({"ok": False, "erro": "Senha de administrador incorreta."}, HTTPStatus.UNAUTHORIZED)
                     return
+
                 token = secrets.token_hex(24)
                 with DB_LOCK:
-                    if len(ADMIN_TOKENS) > 50:
-                        ADMIN_TOKENS.clear()
-                    ADMIN_TOKENS.add(token)
+                    LOGIN_TENTATIVAS.pop(ip_cli, None)
+                    exp_agora = time.time()
+                    for tk in [k for k, v in ADMIN_TOKENS.items() if v <= exp_agora]:
+                        ADMIN_TOKENS.pop(tk, None)
+                    ADMIN_TOKENS[token] = exp_agora + ADMIN_TOKEN_TTL_SEG
                 self._enviar_json({
                     "ok": True,
                     "token": token,
@@ -1674,7 +1785,8 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
 
             if rota == "/api/admin/logout":
                 token = (self.headers.get("X-Admin-Token") or "").strip()
-                ADMIN_TOKENS.discard(token)
+                with DB_LOCK:
+                    ADMIN_TOKENS.pop(token, None)
                 self._enviar_json({"ok": True})
                 return
 
@@ -1708,6 +1820,9 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
                         conn.commit()
                     finally:
                         conn.close()
+                    tk_atual = (self.headers.get("X-Admin-Token") or "").strip()
+                    for tk in [k for k in list(ADMIN_TOKENS.keys()) if k != tk_atual]:
+                        ADMIN_TOKENS.pop(tk, None)
                 self._enviar_json({"ok": True})
                 return
 
@@ -1764,10 +1879,12 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
                 return
 
             self._enviar_json({"ok": False, "erro": "Rota não encontrada."}, HTTPStatus.NOT_FOUND)
+        except PayloadTooLargeError as e:
+            self._enviar_json({"ok": False, "erro": str(e)}, HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
         except json.JSONDecodeError:
             self._enviar_json({"ok": False, "erro": "JSON inválido no corpo da requisição."}, HTTPStatus.BAD_REQUEST)
         except Exception as e:
-            self._enviar_json({"ok": False, "erro": str(e)}, HTTPStatus.INTERNAL_SERVER_ERROR)
+            self._erro_interno(e)
 
     # ---------- PUT ----------
     def do_PUT(self):
@@ -1930,6 +2047,13 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
                         if cur.rowcount == 0:
                             self._enviar_json({"ok": False, "erro": "Registro não encontrado."}, HTTPStatus.NOT_FOUND)
                             return
+                        registrar_evento_auditoria(
+                            "REGISTRO_EDITADO",
+                            registro_id=reg_id,
+                            operador=tecnico,
+                            detalhes=f"FAA {faa} · Exames: {exames}",
+                            conn=conn,
+                        )
                         conn.commit()
                         atualizado = conn.execute(
                             """
@@ -1939,14 +2063,6 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
                             """,
                             (reg_id,),
                         ).fetchone()
-                        registrar_evento_auditoria(
-                            "REGISTRO_EDITADO",
-                            registro_id=reg_id,
-                            operador=tecnico,
-                            detalhes=f"FAA {faa} · Exames: {exames}",
-                            conn=conn,
-                        )
-                        conn.commit()
                     finally:
                         conn.close()
                     garantir_backup_diario()
@@ -2051,10 +2167,12 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
                 return
 
             self._enviar_json({"ok": False, "erro": "Rota não encontrada."}, HTTPStatus.NOT_FOUND)
+        except PayloadTooLargeError as e:
+            self._enviar_json({"ok": False, "erro": str(e)}, HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
         except json.JSONDecodeError:
             self._enviar_json({"ok": False, "erro": "JSON inválido no corpo da requisição."}, HTTPStatus.BAD_REQUEST)
         except Exception as e:
-            self._enviar_json({"ok": False, "erro": str(e)}, HTTPStatus.INTERNAL_SERVER_ERROR)
+            self._erro_interno(e)
 
 
 # ============================================================================
@@ -2084,6 +2202,12 @@ def main():
 
     if servidor_ja_ativo(args.host, args.port):
         print(f"Sistema já está em execução em {url}. Abrindo navegador...")
+        if not args.no_browser:
+            webbrowser.open(url)
+        return
+
+    if not adquirir_lock_instancia():
+        print("[AVISO] Já existe outra instância do servidor usando este banco de dados (data/.servidor.lock).")
         if not args.no_browser:
             webbrowser.open(url)
         return
@@ -2126,6 +2250,7 @@ def main():
             except Exception:
                 pass
         server.server_close()
+        liberar_lock_instancia()
 
 
 if __name__ == "__main__":

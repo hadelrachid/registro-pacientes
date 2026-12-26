@@ -38,6 +38,7 @@ CONFIG_MWL_PADRAO = {
     "remover_acentos": False,   # False = ISO_IR 100 (Latin-1); True = ASCII puro
     "apenas_pendentes": True,   # True = envia apenas registros com mwl_status='PENDENTE'
     "sps_por_exame": False,     # False = 1 SPS agrupado; True = 1 SPS por exame
+    "modo_restrito": False,     # True = aceita apenas Calling AE / IP dos perfis CR e DR
     "perfil_dr": {
         "ativo": True,
         "modalidade": "DX",
@@ -204,13 +205,13 @@ def _montar_dataset_mwl(
 
     ds.RequestedProcedureID = f"RP{reg_id:05d}"
     ds.RequestedProcedureDescription = exames_str
-    codigos_todos = [_criar_item_codigo(ex, mapa_codigos, rem) for ex in exames_lista[:8]]
+    codigos_todos = [_criar_item_codigo(ex, mapa_codigos, rem) for ex in exames_lista]
     ds.RequestedProcedureCodeSequence = Sequence(codigos_todos)
 
-    # Scheduled Procedure Step Sequence (1 etapa agrupada OU 1 etapa por exame)
+    # Scheduled Procedure Step Sequence (1 etapa agrupada OU 1 etapa por exame — sem truncamento)
     sps_itens = []
     if bool(cfg.get("sps_por_exame", False)) and len(exames_lista) > 1:
-        for idx, ex in enumerate(exames_lista[:8], start=1):
+        for idx, ex in enumerate(exames_lista, start=1):
             sps = Dataset()
             sps.Modality = modalidade_resp
             sps.ScheduledStationAETitle = _limpar_texto_dicom(station_aet_resp or "UPAMWL", True, 16)
@@ -309,8 +310,8 @@ class MiniRisService:
             if p_saet and q_aet and q_aet == p_saet:
                 return chave, p
 
-        # Fallback por modalidade explícita quando o Calling AE Title não bateu com nenhum perfil
-        if q_m in ("CR", "DX", "DR"):
+        # Fallback por modalidade explícita apenas fora do modo restrito
+        if not bool(cfg.get("modo_restrito", False)) and q_m in ("CR", "DX", "DR"):
             for chave in ("perfil_cr", "perfil_dr"):
                 p = cfg.get(chave) or {}
                 if p.get("ativo", True) and str(p.get("modalidade") or "").upper() == q_m:
@@ -360,6 +361,15 @@ class MiniRisService:
         # Identifica perfil independente CR / DR
         perfil_nome, perfil = self._identificar_perfil(cfg, calling_aet, ip, q_station_aet, q_mod)
 
+        if not perfil and bool(cfg.get("modo_restrito", False)):
+            self._registrar_evento(
+                "C-FIND",
+                calling_aet,
+                ip,
+                "BLOQUEADO (modo restrito: Calling AE/IP não autorizado nos perfis CR/DR)",
+            )
+            return
+
         if perfil:
             p_ip = str(perfil.get("ip_permitido") or "").strip()
             if p_ip and ip and ip != p_ip:
@@ -384,10 +394,19 @@ class MiniRisService:
                 return
             station_name_resp = p_sname
         else:
-            # Fallback genérico quando não casou com perfil CR/DR específico
+            # Fallback genérico quando não casou com perfil CR/DR específico (apenas fora do modo restrito)
             cfg_mod = str(cfg.get("modalidade") or "AUTO").upper()
             if cfg_mod == "AUTO":
-                modalidade_resp = q_mod if q_mod in ("DX", "CR", "DR") else "DX"
+                if q_mod in ("DX", "CR", "DR"):
+                    modalidade_resp = q_mod
+                else:
+                    self._registrar_evento(
+                        "C-FIND",
+                        calling_aet,
+                        ip,
+                        "Cliente não identificado sem Modality — cadastre o Calling AE nos perfis CR/DR",
+                    )
+                    return
             else:
                 if q_mod and q_mod != "*" and q_mod != cfg_mod:
                     self._registrar_evento("C-FIND", calling_aet, ip, f"Mod={q_mod} ignorada (cfg={cfg_mod})")
