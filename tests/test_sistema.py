@@ -415,10 +415,18 @@ class TestSistemaRadiologia(unittest.TestCase):
         finally:
             conn_im.close()
 
-        # Limite de payload JSON (>2 MB -> 413)
-        with self.assertRaises(urllib.error.HTTPError) as ctx:
-            self._req("/api/registros", "POST", b" " * (2 * 1024 * 1024 + 10))
-        self.assertEqual(ctx.exception.code, 413)
+        # Limite de payload JSON (>2 MB -> 413), compatível com Windows e Linux (sem BrokenPipe)
+        import http.client
+        hc = http.client.HTTPConnection("127.0.0.1", self.http_port, timeout=5)
+        try:
+            hc.putrequest("POST", "/api/registros")
+            hc.putheader("Content-Type", "application/json")
+            hc.putheader("Content-Length", str(2 * 1024 * 1024 + 10))
+            hc.endheaders()
+            resp_413 = hc.getresponse()
+            self.assertEqual(resp_413.status, 413)
+        finally:
+            hc.close()
 
         # Limpeza de emergência do mês corrente
         st, _, raw = self._req("/api/admin/limpar-mes", "POST", {}, token=token)
