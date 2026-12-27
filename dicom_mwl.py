@@ -184,8 +184,12 @@ def _montar_dataset_mwl(
     accession = _gerar_accession(reg)
     reg_id = int(reg.get("id") or 1)
 
-    # Paciente (tags Type 2 sempre presentes; PatientID sempre ASCII estável)
-    ds.PatientID = _limpar_texto_dicom(reg.get("faa", "") or str(reg_id), True, 64)
+    # Paciente (tags Type 2 sempre presentes; PatientID sempre ASCII estável — usa ID PACS formatado se disponível)
+    ds.PatientID = _limpar_texto_dicom(
+        reg.get("patient_id_pacs") or reg.get("faa") or str(reg_id),
+        True,
+        64,
+    )
     ds.PatientName = _limpar_texto_dicom(reg.get("nome", ""), rem, 64)
     ds.PatientBirthDate = _formatar_data_nasc_dicom(reg.get("data_nascimento", ""))
     sexo = str(reg.get("sexo", "")).strip().upper()
@@ -441,10 +445,11 @@ class MiniRisService:
 
             data_dicom, _ = _iso_para_dicom_data_hora(reg.get("data_hora", ""))
             accession = _gerar_accession(reg)
-            pid = str(reg.get("faa") or reg.get("id") or "")
+            pid_pacs = str(reg.get("patient_id_pacs") or reg.get("faa") or reg.get("id") or "")
+            pid_faa = str(reg.get("faa") or reg.get("id") or "")
             nome = str(reg.get("nome") or "")
 
-            if not _match_dicom_wildcard(pid, q_pid):
+            if not (_match_dicom_wildcard(pid_pacs, q_pid) or _match_dicom_wildcard(pid_faa, q_pid)):
                 continue
             if not _match_dicom_wildcard(nome, q_name, tratar_pn=True):
                 continue

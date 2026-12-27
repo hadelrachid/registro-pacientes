@@ -863,19 +863,28 @@ document.getElementById('formMwlConfig')?.addEventListener('submit', async (e) =
   }
 });
 
-/* ===== IDENTIDADE VISUAL (TÍTULO E LOGOTIPO 256x256) ===== */
+/* ===== IDENTIDADE VISUAL (TÍTULO, LOGOTIPO 256x256 E ID PACS) ===== */
 document.getElementById('formIdentidade')?.addEventListener('submit', async (e) => {
   e.preventDefault();
   const titulo = document.getElementById('identTitulo').value.trim();
   const subtitulo = document.getElementById('identSubtitulo').value.trim();
   if (!titulo) return;
+  const payload = {
+    titulo,
+    subtitulo,
+    pacs_id_ativo: document.getElementById('identPacsAtivo')?.value === '1',
+    pacs_id_sigla: (document.getElementById('identPacsSigla')?.value || '').trim().toUpperCase(),
+    pacs_id_incluir_clinica: document.getElementById('identPacsClinica')?.value === '1',
+    pacs_id_incluir_data: document.getElementById('identPacsData')?.value === '1'
+  };
   try {
     const res = await api('/api/admin/identidade', {
       method: 'PUT',
-      body: JSON.stringify({ titulo, subtitulo })
+      body: JSON.stringify(payload)
     });
     aplicarIdentidade(res.identidade, false);
-    mostrarMsg('Identidade visual da unidade atualizada com sucesso!', 'ok');
+    await recarregarRegistros();
+    mostrarMsg('Identidade visual e formato do ID PACS atualizados com sucesso!', 'ok');
   } catch (err) {
     mostrarMsg('Erro ao salvar identidade: ' + err.message, 'erro');
   }

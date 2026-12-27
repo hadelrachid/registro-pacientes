@@ -11,7 +11,11 @@ let registros = [];
 let identidadeAtual = {
   titulo: 'UPA 24 H - Eugênio de Melo',
   subtitulo: 'Prefeitura de São José dos Campos/SP',
-  logo_custom: false
+  logo_custom: false,
+  pacs_id_ativo: true,
+  pacs_id_sigla: 'EM',
+  pacs_id_incluir_clinica: true,
+  pacs_id_incluir_data: true
 };
 let cadastrosAtivos = { medico: [], clinica: [], exame: [], tecnico: [] };
 let cadastrosTodos = { medico: [], clinica: [], exame: [], tecnico: [] };
@@ -216,6 +220,17 @@ function aplicarIdentidade(ident, bustLogo = false) {
   const inputSub = document.getElementById('identSubtitulo');
   if (inputTit) inputTit.value = identidadeAtual.titulo;
   if (inputSub) inputSub.value = identidadeAtual.subtitulo;
+
+  const selPacsAt = document.getElementById('identPacsAtivo');
+  const inPacsSig = document.getElementById('identPacsSigla');
+  const selPacsCli = document.getElementById('identPacsClinica');
+  const selPacsDt = document.getElementById('identPacsData');
+  if (selPacsAt) selPacsAt.value = identidadeAtual.pacs_id_ativo !== false ? '1' : '0';
+  if (inPacsSig) inPacsSig.value = identidadeAtual.pacs_id_sigla ?? 'EM';
+  if (selPacsCli) selPacsCli.value = identidadeAtual.pacs_id_incluir_clinica !== false ? '1' : '0';
+  if (selPacsDt) selPacsDt.value = identidadeAtual.pacs_id_incluir_data !== false ? '1' : '0';
+  atualizarPreviewIdPacsForm();
+  atualizarPreviewIdPacsAdmin();
 
   if (bustLogo) {
     const urlLogo = '/api/logo?v=' + Date.now();
@@ -484,6 +499,65 @@ document.querySelectorAll('.temas button').forEach(b =>
   try { salvo = localStorage.getItem('temaRadiologia') || 'dark'; } catch (e) {}
   aplicarTema(salvo);
 })();
+
+function formatarIdPacsLocal(faa, clinica, cfgOverride = null) {
+  const cfg = cfgOverride || identidadeAtual || {};
+  const faaLimpa = normalizar(faa).toUpperCase().replace(/[^A-Z0-9/_ -]/g, '').trim();
+  if (!faaLimpa) return '';
+  if (cfg.pacs_id_ativo === false || faaLimpa.includes('/')) return faaLimpa.slice(0, 64);
+
+  const sigla = normalizar(cfg.pacs_id_sigla ?? 'EM').toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 10);
+  let codCli = '';
+  if (cfg.pacs_id_incluir_clinica !== false) {
+    const cliN = normalizar(clinica);
+    if (cliN.includes('pediat')) codCli = 'P';
+    else if (cliN.includes('adult')) codCli = 'A';
+    else codCli = cliN.replace(/[^a-z0-9]/g, '').toUpperCase().slice(0, 1);
+  }
+  let dataBr = '';
+  if (cfg.pacs_id_incluir_data !== false) {
+    const d = new Date();
+    const pad = n => String(n).padStart(2, '0');
+    dataBr = `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()}`;
+  }
+  const miolo = `${codCli}${faaLimpa}`;
+  const base = sigla ? `${sigla} ${miolo}` : miolo;
+  return (dataBr ? `${base}/${dataBr}` : base).slice(0, 64);
+}
+
+function atualizarPreviewIdPacsForm() {
+  const el = document.getElementById('previewIdPacsForm');
+  if (!el) return;
+  const faa = document.getElementById('faa')?.value.trim() || '';
+  const cli = document.getElementById('clinica')?.value || '';
+  if (!faa) {
+    el.textContent = '';
+    return;
+  }
+  const idPacs = formatarIdPacsLocal(faa, cli);
+  el.textContent = `ID Worklist / PACS: ${idPacs}`;
+}
+
+function atualizarPreviewIdPacsAdmin() {
+  const el = document.getElementById('previewPacsIdAdmin');
+  if (!el) return;
+  const cfg = {
+    pacs_id_ativo: document.getElementById('identPacsAtivo')?.value === '1',
+    pacs_id_sigla: document.getElementById('identPacsSigla')?.value || '',
+    pacs_id_incluir_clinica: document.getElementById('identPacsClinica')?.value === '1',
+    pacs_id_incluir_data: document.getElementById('identPacsData')?.value === '1'
+  };
+  const exA = formatarIdPacsLocal('2213', 'ADULTO', cfg);
+  const exP = formatarIdPacsLocal('2213', 'PEDIATRIA', cfg);
+  el.innerHTML = `Prévia ID PACS → Adulto: <code>${escapeHtml(exA)}</code> · Pediatria: <code>${escapeHtml(exP)}</code>`;
+}
+
+document.getElementById('faa')?.addEventListener('input', atualizarPreviewIdPacsForm);
+document.getElementById('clinica')?.addEventListener('change', atualizarPreviewIdPacsForm);
+['identPacsAtivo', 'identPacsSigla', 'identPacsClinica', 'identPacsData'].forEach(id => {
+  document.getElementById(id)?.addEventListener('input', atualizarPreviewIdPacsAdmin);
+  document.getElementById(id)?.addEventListener('change', atualizarPreviewIdPacsAdmin);
+});
 
 /* ===== UTILITÁRIOS ===== */
 function normalizar(s) {
@@ -906,7 +980,7 @@ function render() {
     if (tec && String(r.tecnico).trim() !== tec) return false;
     if (cli && String(r.clinica).trim() !== cli) return false;
     if (termo) {
-      const alvo = normalizar([r.numero, r.nome, r.faa, r.medico, r.tecnico, r.exames, r.clinica].join(' '));
+      const alvo = normalizar([r.numero, r.nome, r.faa, r.patient_id_pacs || '', r.medico, r.tecnico, r.exames, r.clinica].join(' '));
       if (!alvo.includes(termo)) return false;
     }
     return true;
@@ -938,7 +1012,9 @@ function render() {
                </select>
              </div>`
           : escapeHtml(r.nome)}</td>
-        <td>${editando ? `<input type="text" data-campo="faa" value="${escapeHtml(r.faa)}">` : escapeHtml(r.faa)}</td>
+        <td>${editando
+          ? `<input type="text" data-campo="faa" value="${escapeHtml(r.faa)}">`
+          : `<div>${escapeHtml(r.faa)}</div>${r.patient_id_pacs && r.patient_id_pacs !== r.faa ? `<div class="id-pacs-sub" title="ID enviado na Worklist DICOM para o PACS">${escapeHtml(r.patient_id_pacs)}</div>` : ''}`}</td>
         <td>${editando ? montarSelectInline('medico', 'medico', r.medico) : escapeHtml(r.medico)}</td>
         <td>${editando ? montarSelectInline('clinica', 'clinica', r.clinica) : escapeHtml(r.clinica)}</td>
         <td>${editando ? montarExamesInline(r.exames) : renderExamesCelula(r.exames)}</td>

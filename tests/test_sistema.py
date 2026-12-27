@@ -783,6 +783,35 @@ class TestSistemaRadiologia(unittest.TestCase):
             self.assertEqual(c.execute("SELECT v FROM t").fetchone()[0], "NOVO")
             c.close()
 
+        # 9. Concatenação configurável de ID PACS / Worklist (EM A2213/27/12/2026 e EM P2213/27/12/2026)
+        pid_a = servidor.formatar_patient_id_pacs(
+            "2213", "ADULTO", "2026-12-27 00:11:00",
+            ident={"pacs_id_ativo": True, "pacs_id_sigla": "EM", "pacs_id_incluir_clinica": True, "pacs_id_incluir_data": True},
+        )
+        pid_p = servidor.formatar_patient_id_pacs(
+            "2213", "PEDIATRIA", "2026-12-27 00:11:00",
+            ident={"pacs_id_ativo": True, "pacs_id_sigla": "EM", "pacs_id_incluir_clinica": True, "pacs_id_incluir_data": True},
+        )
+        self.assertEqual(pid_a, "EM A2213/27/12/2026")
+        self.assertEqual(pid_p, "EM P2213/27/12/2026")
+
+        # Atualiza sigla no Admin para NH e verifica na resposta da API e no dataset DICOM
+        st, _, raw = self._req(
+            "/api/admin/identidade",
+            "PUT",
+            {"titulo": "UPA Novo Horizonte", "pacs_id_ativo": True, "pacs_id_sigla": "NH", "pacs_id_incluir_clinica": True, "pacs_id_incluir_data": True},
+            token=token_adm,
+        )
+        self.assertEqual(st, 200)
+        self.assertEqual(json.loads(raw.decode())["identidade"]["pacs_id_sigla"], "NH")
+
+        from dicom_mwl import _montar_dataset_mwl
+        ds_pacs = _montar_dataset_mwl(
+            {"id": 1, "numero": 1, "data_hora": "2026-12-27 00:11:00", "nome": "JOAO", "faa": "2213", "patient_id_pacs": "EM A2213/27/12/2026", "clinica": "ADULTO", "exames": "TORAX PA"},
+            mesclar_config_mwl({}), "DX", "VXVUE", "DR_VXVUE",
+        )
+        self.assertEqual(str(ds_pacs.PatientID), "EM A2213/27/12/2026")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

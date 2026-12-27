@@ -46,10 +46,11 @@ Mantivemos a arquitetura intencionalmente enxuta para facilitar a manutenção e
 
 ---
 
-## O que o sistema já faz (`v1.4.5`)
+## O que o sistema já faz (`v1.5.0`)
 
 ### 1. Identidade Visual Configurável (White-Label para qualquer Unidade)
-* **Título, Subtítulo e Logotipo personalizáveis** diretamente em **🔐 Admin → 🗄️ Arquivo & Limpeza** (sem editar código).
+* **Título, Subtítulo, Logotipo e Formato de ID PACS personalizáveis** diretamente em **🔐 Admin → 🗄️ Arquivo & Limpeza** (sem editar código).
+* **Gerador automático de ID PACS / Worklist (`v1.5.0`):** concatena automaticamente **Sigla da Unidade + Inicial da Clínica (`A` Adulto / `P` Pediatria) + FAA + Data** (ex.: `EM A2213/27/12/2026` ou `EM P2213/27/12/2026`) — evitando colisão de `PatientID` no PACS quando a FAA reinicia todo mês. Exibido ao vivo no formulário, na aba Consultar e enviado automaticamente no campo `PatientID` da Worklist DICOM para o CR/DR.
 * O logotipo enviado (PNG/JPG/WEBP) é **padronizado automaticamente em `256×256px` PNG** e aplicado no cabeçalho, favicon, relatórios impressos/PDF e cabeçalhos das planilhas Excel exportadas — permitindo que qualquer UPA (ex.: *UPA Novo Horizonte*), pronto-socorro ou clínica adapte o sistema em segundos.
 
 ### 2. Registro, Livro Digital e Auditoria

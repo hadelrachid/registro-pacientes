@@ -14,7 +14,7 @@
       <div class="logo"><img id="headerLogo" src="/api/logo" alt="Logotipo da Unidade"></div>
       <div class="header-text">
         <h1 id="headerTitulo">UPA 24 H - Eugênio de Melo</h1>
-        <p><span id="headerSubtitulo">Prefeitura de São José dos Campos/SP</span> · Registro, consulta, dashboard e administração · <strong>v1.4.5</strong></p>
+        <p><span id="headerSubtitulo">Prefeitura de São José dos Campos/SP</span> · Registro, consulta, dashboard e administração · <strong>v1.5.0</strong></p>
       </div>
     </div>
 
@@ -79,7 +79,8 @@
             </div>
             <div class="field">
               <label for="faa">FAA <span class="req">*</span></label>
-              <input id="faa" name="faa" type="text" required placeholder="Ficha de Atendimento">
+              <input id="faa" name="faa" type="text" required placeholder="Ficha de Atendimento (ex: 2213)">
+              <small id="previewIdPacsForm" class="dica-campo preview-id-pacs"></small>
             </div>
             <div class="field">
               <label for="incidencias">Nº de Incidência <span class="req">*</span></label>
@@ -162,7 +163,7 @@
           <table>
             <thead>
               <tr>
-                <th>Nº</th><th>Data / Hora</th><th>Paciente</th><th>FAA</th>
+                <th>Nº</th><th>Data / Hora</th><th>Paciente</th><th>FAA / ID PACS</th>
                 <th>Médico</th><th>Clínica</th><th>Exames</th><th>Incid.</th>
                 <th>Técnico</th><th>Ações</th>
               </tr>
@@ -617,8 +618,42 @@
                     <label for="identSubtitulo">Subtítulo / Instituição</label>
                     <input id="identSubtitulo" type="text" maxlength="100" placeholder="Ex: Prefeitura de São José dos Campos/SP">
                   </div>
+                  <div class="pacs-id-config-box">
+                    <strong>🏷️ Formato do ID PACS / Worklist (Concatenação da FAA)</strong>
+                    <p class="encerrar-dica" style="margin:4px 0 8px 0;">
+                      Evita pacientes com o mesmo ID no PACS quando a FAA reinicia todo mês (ex.: <code>EM A2213/27/12/2026</code> ou <code>EM P2213/27/12/2026</code>).
+                    </p>
+                    <div class="mwl-grid" style="gap:8px;">
+                      <div class="field">
+                        <label for="identPacsAtivo">Concatenar ID PACS</label>
+                        <select id="identPacsAtivo">
+                          <option value="1">🟢 Ativado (recomendado)</option>
+                          <option value="0">⚪ Desativado (usar só FAA pura)</option>
+                        </select>
+                      </div>
+                      <div class="field">
+                        <label for="identPacsSigla">Sigla da Unidade</label>
+                        <input id="identPacsSigla" type="text" maxlength="10" value="EM" placeholder="Ex: EM, NH">
+                      </div>
+                      <div class="field">
+                        <label for="identPacsClinica">Inicial da Clínica (A / P)</label>
+                        <select id="identPacsClinica">
+                          <option value="1">Sim (A = Adulto · P = Pediatria)</option>
+                          <option value="0">Não incluir</option>
+                        </select>
+                      </div>
+                      <div class="field">
+                        <label for="identPacsData">Incluir Data (/DD/MM/AAAA)</label>
+                        <select id="identPacsData">
+                          <option value="1">Sim (/DD/MM/AAAA)</option>
+                          <option value="0">Não incluir</option>
+                        </select>
+                      </div>
+                    </div>
+                    <div id="previewPacsIdAdmin" class="preview-id-pacs" style="margin-top:8px;"></div>
+                  </div>
                   <div>
-                    <button type="submit" class="btn-update-aplicar">💾 Salvar Identidade</button>
+                    <button type="submit" class="btn-update-aplicar">💾 Salvar Identidade e ID PACS</button>
                   </div>
                 </form>
               </div>
@@ -641,7 +676,7 @@
             <div class="encerrar-box update-box">
               <h3>🔄 Atualização do Sistema (GitHub)</h3>
               <p>
-                Versão instalada: <strong id="versaoInstaladaLabel">v1.4.5</strong> ·
+                Versão instalada: <strong id="versaoInstaladaLabel">v1.5.0</strong> ·
                 <span id="statusUpdateLabel" class="update-status">Clique em "Verificar atualização" para consultar o GitHub.</span>
               </p>
               <div id="notasUpdateBox" class="update-notas" style="display:none;"></div>

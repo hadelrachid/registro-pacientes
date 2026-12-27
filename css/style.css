@@ -710,6 +710,22 @@ tbody input:focus, tbody select:focus { outline:none; border-color:var(--border-
 .senha-wrap.capslock-ativo .capslock-tag { display:inline-block; }
 .senha-wrap.capslock-ativo input { padding-right:108px !important; }
 
+/* ID PACS / WORKLIST */
+.preview-id-pacs {
+  color:var(--gold); font-size:11px; font-weight:600;
+}
+.preview-id-pacs code {
+  background:var(--bg-card); border:1px solid var(--border); padding:2px 6px;
+  border-radius:4px; color:var(--accent); font-size:11px;
+}
+.pacs-id-config-box {
+  margin:10px 0; padding:12px; border-radius:10px;
+  background:var(--bg-card); border:1px solid var(--border);
+}
+.id-pacs-sub {
+  font-size:10.5px; color:var(--gold); font-family:monospace; margin-top:2px; white-space:nowrap;
+}
+
 @media (max-width:800px) {
   .operador-form-grid { grid-template-columns:1fr; }
   .filtros { grid-template-columns:1fr 1fr; }

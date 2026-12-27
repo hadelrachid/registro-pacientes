@@ -62,10 +62,14 @@ LOGO_CUSTOM_PATH = DATA_DIR / "logo_custom.png"
 LOGO_PADRAO_PATH = BASE_DIR / "img" / "logo.png"
 EXCEL_ORIGEM = DATA_DIR / "REGISTRO DE PACIENTES.xlsx"
 
-APP_VERSION = "v1.4.5"
+APP_VERSION = "v1.5.0"
 IDENTIDADE_PADRAO = {
     "titulo": "UPA 24 H - Eugênio de Melo",
     "subtitulo": "Prefeitura de São José dos Campos/SP",
+    "pacs_id_ativo": True,
+    "pacs_id_sigla": "EM",
+    "pacs_id_incluir_clinica": True,
+    "pacs_id_incluir_data": True,
 }
 PLANTAO_CONFIG_PADRAO = {
     "exigir_login": False,
@@ -709,17 +713,76 @@ def listar_info_backups() -> dict:
     return {"total": len(arquivos), "ultimo": ultimo}
 
 
-def serializar_registro(row: sqlite3.Row) -> dict:
+def formatar_patient_id_pacs(faa: str, clinica: str, data_hora: str, ident: dict = None) -> str:
+    """
+    Formata o PatientID para PACS/Worklist (ex: 'EM A2213/27/12/2026' ou 'EM P2213/27/12/2026').
+    Evita colisão de IDs no PACS quando a numeração da FAA reinicia todo mês.
+    """
+    faa_limpa = unicodedata.normalize("NFD", str(faa or "").strip())
+    faa_limpa = "".join(ch for ch in faa_limpa if unicodedata.category(ch) != "Mn")
+    faa_limpa = faa_limpa.encode("ascii", "ignore").decode("ascii").upper()
+    if not faa_limpa:
+        return ""
+
+    cfg = ident if isinstance(ident, dict) else ler_identidade()
+    if not bool(cfg.get("pacs_id_ativo", True)):
+        return faa_limpa[:64]
+
+    # Se o operador já digitou a FAA no formato completo com barra de data, não duplica
+    if "/" in faa_limpa:
+        return faa_limpa[:64]
+
+    sigla = unicodedata.normalize("NFD", str(cfg.get("pacs_id_sigla") or "").strip())
+    sigla = "".join(ch for ch in sigla if unicodedata.category(ch) != "Mn")
+    sigla = re.sub(r"[^A-Z0-9_-]", "", sigla.upper())[:10]
+
+    cod_cli = ""
+    if bool(cfg.get("pacs_id_incluir_clinica", True)):
+        cli_norm = normalizar_texto(clinica)
+        if "pediat" in cli_norm:
+            cod_cli = "P"
+        elif "adult" in cli_norm:
+            cod_cli = "A"
+        else:
+            letras = re.sub(r"[^a-z0-9]", "", cli_norm).upper()
+            cod_cli = letras[:1]
+
+    data_br = ""
+    if bool(cfg.get("pacs_id_incluir_data", True)):
+        s_dt = str(data_hora or "").strip()
+        m_iso = re.match(r"^(\d{4})-(\d{2})-(\d{2})", s_dt)
+        if m_iso:
+            data_br = f"{m_iso.group(3)}/{m_iso.group(2)}/{m_iso.group(1)}"
+        else:
+            m_br = re.match(r"^(\d{2}/\d{2}/\d{4})", s_dt)
+            if m_br:
+                data_br = m_br.group(1)
+
+    miolo = f"{cod_cli}{faa_limpa}"
+    if sigla:
+        base_id = f"{sigla} {miolo}"
+    else:
+        base_id = miolo
+    if data_br:
+        return f"{base_id}/{data_br}"[:64]
+    return base_id[:64]
+
+
+def serializar_registro(row: sqlite3.Row, ident: dict = None) -> dict:
     chaves = row.keys()
+    faa_val = row["faa"]
+    cli_val = row["clinica"]
+    dt_val = row["data_hora"]
     return {
         "id": row["id"],
         "numero": row["numero"],
-        "data_hora": row["data_hora"],
-        "data": iso_para_br(row["data_hora"]),
+        "data_hora": dt_val,
+        "data": iso_para_br(dt_val),
         "nome": row["nome"],
-        "faa": row["faa"],
+        "faa": faa_val,
+        "patient_id_pacs": formatar_patient_id_pacs(faa_val, cli_val, dt_val, ident=ident),
         "medico": row["medico"],
-        "clinica": row["clinica"],
+        "clinica": cli_val,
         "exames": row["exames"],
         "incidencias": row["incidencias"],
         "tecnico": row["tecnico"],
@@ -774,6 +837,16 @@ def ler_identidade() -> dict:
                     dados["titulo"] = str(salvo["titulo"]).strip()[:80]
                 if "subtitulo" in salvo:
                     dados["subtitulo"] = str(salvo["subtitulo"]).strip()[:100]
+                if "pacs_id_ativo" in salvo:
+                    dados["pacs_id_ativo"] = bool(salvo["pacs_id_ativo"])
+                if "pacs_id_sigla" in salvo:
+                    sig = unicodedata.normalize("NFD", str(salvo["pacs_id_sigla"] or "").strip())
+                    sig = "".join(ch for ch in sig if unicodedata.category(ch) != "Mn")
+                    dados["pacs_id_sigla"] = re.sub(r"[^A-Z0-9_-]", "", sig.upper())[:10]
+                if "pacs_id_incluir_clinica" in salvo:
+                    dados["pacs_id_incluir_clinica"] = bool(salvo["pacs_id_incluir_clinica"])
+                if "pacs_id_incluir_data" in salvo:
+                    dados["pacs_id_incluir_data"] = bool(salvo["pacs_id_incluir_data"])
         except Exception:
             pass
     dados["logo_custom"] = LOGO_CUSTOM_PATH.is_file()
@@ -782,11 +855,23 @@ def ler_identidade() -> dict:
 
 def salvar_identidade(novo: dict) -> dict:
     atual = ler_identidade()
-    titulo = str((novo or {}).get("titulo", atual["titulo"])).strip()[:80]
-    subtitulo = str((novo or {}).get("subtitulo", atual["subtitulo"])).strip()[:100]
+    novo = novo or {}
+    titulo = str(novo.get("titulo", atual["titulo"])).strip()[:80]
+    subtitulo = str(novo.get("subtitulo", atual["subtitulo"])).strip()[:100]
     if not titulo:
         titulo = IDENTIDADE_PADRAO["titulo"]
-    payload = {"titulo": titulo, "subtitulo": subtitulo}
+    sig_raw = str(novo.get("pacs_id_sigla", atual.get("pacs_id_sigla", "EM"))).strip()
+    sig = unicodedata.normalize("NFD", sig_raw)
+    sig = "".join(ch for ch in sig if unicodedata.category(ch) != "Mn")
+    sig = re.sub(r"[^A-Z0-9_-]", "", sig.upper())[:10]
+    payload = {
+        "titulo": titulo,
+        "subtitulo": subtitulo,
+        "pacs_id_ativo": bool(novo.get("pacs_id_ativo", atual.get("pacs_id_ativo", True))),
+        "pacs_id_sigla": sig,
+        "pacs_id_incluir_clinica": bool(novo.get("pacs_id_incluir_clinica", atual.get("pacs_id_incluir_clinica", True))),
+        "pacs_id_incluir_data": bool(novo.get("pacs_id_incluir_data", atual.get("pacs_id_incluir_data", True))),
+    }
     with DB_LOCK:
         conn = abrir_conexao()
         try:
@@ -951,7 +1036,8 @@ def buscar_registros_mwl(apenas_pendentes: bool = True) -> list:
                 ).fetchall()
         finally:
             conn.close()
-    return [serializar_registro(r) for r in rows]
+    ident = ler_identidade()
+    return [serializar_registro(r, ident=ident) for r in rows]
 
 
 def buscar_codigos_exames() -> dict:
@@ -1276,9 +1362,10 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
                         prox = obter_proximo_numero(conn)
                     finally:
                         conn.close()
+                ident = ler_identidade()
                 self._enviar_json({
                     "ok": True,
-                    "registros": [serializar_registro(r) for r in rows],
+                    "registros": [serializar_registro(r, ident=ident) for r in rows],
                     "proximo_numero": prox,
                     "mes_atual": datetime.datetime.now().strftime("%m/%Y"),
                 })
