@@ -86,6 +86,8 @@ def construir_pacote(tag_esperada: str = "") -> tuple:
             if not fp.is_file():
                 raise FileNotFoundError(f"Arquivo obrigatório ausente para release: {rel}")
             dados = fp.read_bytes()
+            if fp.suffix.lower() in (".bat", ".ps1"):
+                dados = dados.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
             manifest["files"][rel] = {
                 "size": len(dados),
                 "sha256": hashlib.sha256(dados).hexdigest(),
