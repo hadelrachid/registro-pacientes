@@ -32,14 +32,20 @@ SIM_HTML = BASE_DIR / "simulador" / "index.html"
 
 
 def _serializar_item_dicom(ds: Dataset) -> dict:
-    sps = ds.ScheduledProcedureStepSequence[0] if getattr(ds, "ScheduledProcedureStepSequence", None) else Dataset()
+    sps_seq = list(getattr(ds, "ScheduledProcedureStepSequence", []) or [])
+    sps = sps_seq[0] if sps_seq else Dataset()
     codigos = []
-    if getattr(sps, "ScheduledProtocolCodeSequence", None):
-        for c in sps.ScheduledProtocolCodeSequence:
-            codigos.append({
-                "code": str(getattr(c, "CodeValue", "") or ""),
-                "meaning": str(getattr(c, "CodeMeaning", "") or ""),
-            })
+    descricoes = []
+    for etapa in sps_seq:
+        desc_e = str(getattr(etapa, "ScheduledProcedureStepDescription", "") or "").strip()
+        if desc_e and desc_e not in descricoes:
+            descricoes.append(desc_e)
+        if getattr(etapa, "ScheduledProtocolCodeSequence", None):
+            for c in etapa.ScheduledProtocolCodeSequence:
+                codigos.append({
+                    "code": str(getattr(c, "CodeValue", "") or ""),
+                    "meaning": str(getattr(c, "CodeMeaning", "") or ""),
+                })
     return {
         "patient_id": str(getattr(ds, "PatientID", "") or ""),
         "patient_name": str(getattr(ds, "PatientName", "") or ""),
@@ -56,11 +62,11 @@ def _serializar_item_dicom(ds: Dataset) -> dict:
         "station_name": str(getattr(sps, "ScheduledStationName", "") or ""),
         "start_date": str(getattr(sps, "ScheduledProcedureStepStartDate", "") or ""),
         "start_time": str(getattr(sps, "ScheduledProcedureStepStartTime", "") or ""),
-        "description": str(getattr(sps, "ScheduledProcedureStepDescription", "") or ""),
+        "description": ", ".join(descricoes) if descricoes else str(getattr(sps, "ScheduledProcedureStepDescription", "") or ""),
         "sps_id": str(getattr(sps, "ScheduledProcedureStepID", "") or ""),
         "sps_status": str(getattr(sps, "ScheduledProcedureStepStatus", "") or ""),
         "protocol_codes": codigos,
-        "sps_count": len(getattr(ds, "ScheduledProcedureStepSequence", []) or []),
+        "sps_count": len(sps_seq),
     }
 
 
@@ -104,9 +110,17 @@ def _consultar_mwl(host: str, porta: int, called_aet: str, calling_aet: str, mod
         q.ScheduledProcedureStepSequence = Sequence([sps])
 
         itens = []
+        status_final = 0x0000
         for status, ident in assoc.send_c_find(q, ModalityWorklistInformationFind):
-            if status and status.Status in (0xFF00, 0xFF01) and ident is not None:
+            if status is None:
+                return {"ok": False, "erro": "C-FIND interrompido sem resposta do servidor.", "ms": round((time.perf_counter() - t0) * 1000, 1)}
+            if status.Status in (0xFF00, 0xFF01) and ident is not None:
                 itens.append(_serializar_item_dicom(ident))
+            else:
+                status_final = status.Status
+
+        if status_final != 0x0000:
+            return {"ok": False, "erro": f"C-FIND retornou status de erro DICOM: 0x{status_final:04X}", "ms": round((time.perf_counter() - t0) * 1000, 1)}
 
         return {
             "ok": True,
@@ -166,7 +180,8 @@ class SimuladorHandler(BaseHTTPRequestHandler):
             porta = int(body.get("porta") or 4006)
             called_aet = str(body.get("called_aet") or "UPAMWL").strip().upper()
             calling_aet = str(body.get("calling_aet") or "VXVUE").strip().upper()
-            modalidade = str(body.get("modalidade") or "DX").strip().upper()
+            raw_mod = body.get("modalidade", "DX")
+            modalidade = str("" if raw_mod is None else raw_mod).strip().upper()
 
             if rota == "/api/sim/worklist":
                 nome = str(body.get("nome") or "").strip()

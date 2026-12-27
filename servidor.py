@@ -62,7 +62,7 @@ LOGO_CUSTOM_PATH = DATA_DIR / "logo_custom.png"
 LOGO_PADRAO_PATH = BASE_DIR / "img" / "logo.png"
 EXCEL_ORIGEM = DATA_DIR / "REGISTRO DE PACIENTES.xlsx"
 
-APP_VERSION = "v1.4.1"
+APP_VERSION = "v1.4.2"
 IDENTIDADE_PADRAO = {
     "titulo": "UPA 24 H - Eugênio de Melo",
     "subtitulo": "Prefeitura de São José dos Campos/SP",
@@ -90,6 +90,10 @@ INSTANCE_LOCK_FH = None
 
 
 class PayloadTooLargeError(Exception):
+    pass
+
+
+class UnsupportedMediaTypeError(Exception):
     pass
 
 
@@ -382,24 +386,31 @@ def abrir_conexao() -> sqlite3.Connection:
 
 
 def inicializar_banco() -> dict:
-    """Cria tabelas, recupera automaticamente de backup pre-update se corrompido e garante backup diário."""
+    """Cria tabelas, recupera automaticamente de backup (pre-update ou backups/) se corrompido e garante backup diário."""
     with DB_LOCK:
         recuperado_de = None
         if DB_PATH.is_file() and not verificar_integridade_sqlite(DB_PATH):
             ts_cor = datetime.datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+            destino_cor = DATA_DIR / f"radiologia_corrompido_{ts_cor}.db"
             try:
-                DB_PATH.replace(DATA_DIR / f"radiologia_corrompido_{ts_cor}.db")
+                DB_PATH.replace(destino_cor)
             except OSError:
                 pass
             res_rec = restaurar_backup_banco(
                 "",
                 db_path=DB_PATH,
                 pasta_backups=BACKUP_DIR / "pre-update",
+                pasta_fallback=BACKUP_DIR,
             )
             if res_rec.get("ok"):
                 recuperado_de = res_rec.get("arquivo_restaurado")
-                sys.stderr.write(f"[RECUPERAÇÃO AUTOMÁTICA] Banco restaurado a partir de pre-update/{recuperado_de}\n")
+                sys.stderr.write(f"[RECUPERAÇÃO AUTOMÁTICA] Banco restaurado a partir de {recuperado_de}\n")
                 sys.stderr.flush()
+            else:
+                raise RuntimeError(
+                    f"Banco de dados corrompido (preservado em '{destino_cor.name}') e nenhum backup íntegro foi encontrado em data/backups/. "
+                    "Inicialização interrompida para evitar abertura de banco vazio."
+                )
 
         conn = abrir_conexao()
         try:
@@ -896,7 +907,7 @@ def salvar_config_mwl(nova_cfg: dict) -> dict:
 
 
 def buscar_registros_mwl(apenas_pendentes: bool = True) -> list:
-    """Retorna todos os registros elegíveis para a Worklist (sem limite arbitrário)."""
+    """Retorna registros elegíveis para a Worklist, excluindo sempre exames REALIZADOS ou CANCELADOS."""
     with DB_LOCK:
         conn = abrir_conexao()
         try:
@@ -904,9 +915,11 @@ def buscar_registros_mwl(apenas_pendentes: bool = True) -> list:
                 rows = conn.execute(
                     """
                     SELECT id, numero, data_hora, nome, faa, medico, clinica, exames, incidencias, tecnico,
-                           data_nascimento, sexo, mwl_status
+                           data_nascimento, sexo, mwl_status, status_exame
                     FROM registros
-                    WHERE excluido = 0 AND mwl_status = 'PENDENTE'
+                    WHERE excluido = 0
+                      AND mwl_status = 'PENDENTE'
+                      AND COALESCE(status_exame, 'NAO_INICIADO') NOT IN ('REALIZADO', 'CANCELADO')
                     ORDER BY data_hora DESC, id DESC
                     """
                 ).fetchall()
@@ -914,9 +927,10 @@ def buscar_registros_mwl(apenas_pendentes: bool = True) -> list:
                 rows = conn.execute(
                     """
                     SELECT id, numero, data_hora, nome, faa, medico, clinica, exames, incidencias, tecnico,
-                           data_nascimento, sexo, mwl_status
+                           data_nascimento, sexo, mwl_status, status_exame
                     FROM registros
                     WHERE excluido = 0
+                      AND COALESCE(status_exame, 'NAO_INICIADO') != 'CANCELADO'
                     ORDER BY data_hora DESC, id DESC
                     """
                 ).fetchall()
@@ -1022,12 +1036,51 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(corpo)
 
+    def _hosts_permitidos(self) -> set:
+        permitidos = {"127.0.0.1", "localhost", "::1"}
+        try:
+            ip_loc = detectar_ip_local()
+            if ip_loc:
+                permitidos.add(ip_loc)
+        except Exception:
+            pass
+        try:
+            srv_addr = self.server.server_address[0]
+            if srv_addr and srv_addr != "0.0.0.0":
+                permitidos.add(srv_addr)
+        except Exception:
+            pass
+        return permitidos
+
+    def _validar_host_e_origem(self, exigir_same_origin: bool = False) -> bool:
+        permitidos = self._hosts_permitidos()
+        host_hdr = (self.headers.get("Host") or "").strip()
+        if host_hdr:
+            host_only = host_hdr.split("]")[0].lstrip("[") if host_hdr.startswith("[") else host_hdr.split(":")[0]
+            if host_only.lower() not in permitidos:
+                self._enviar_json({"ok": False, "erro": "Host não autorizado."}, HTTPStatus.FORBIDDEN)
+                return False
+
+        origin_hdr = (self.headers.get("Origin") or "").strip()
+        if origin_hdr:
+            try:
+                orig_host = (urllib.parse.urlsplit(origin_hdr).hostname or "").lower()
+            except Exception:
+                orig_host = ""
+            if not orig_host or orig_host not in permitidos:
+                self._enviar_json({"ok": False, "erro": "Origem (Origin) não autorizada."}, HTTPStatus.FORBIDDEN)
+                return False
+        return True
+
     def _ler_json(self) -> dict:
         tamanho = int(self.headers.get("Content-Length", "0") or "0")
         if tamanho <= 0:
             return {}
         if tamanho > MAX_JSON_BYTES:
             raise PayloadTooLargeError("Corpo JSON excede o limite de 2 MB.")
+        ctype = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
+        if ctype != "application/json":
+            raise UnsupportedMediaTypeError("Content-Type deve ser application/json.")
         bruto = self.rfile.read(tamanho)
         return json.loads(bruto.decode("utf-8"))
 
@@ -1140,6 +1193,8 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
 
     # ---------- GET ----------
     def do_GET(self):
+        if not self._validar_host_e_origem():
+            return
         parsed = urllib.parse.urlsplit(self.path)
         rota = parsed.path
         qs = urllib.parse.parse_qs(parsed.query)
@@ -1217,7 +1272,9 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
                 return
 
             if rota == "/api/mwl/status":
-                self._enviar_json({"ok": True, "mwl": MINI_RIS.status()})
+                st_pub = dict(MINI_RIS.status())
+                st_pub.pop("ultimos_eventos", None)
+                self._enviar_json({"ok": True, "mwl": st_pub})
                 return
 
             if rota == "/api/plantao/status":
@@ -1508,6 +1565,8 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
 
     # ---------- POST ----------
     def do_POST(self):
+        if not self._validar_host_e_origem(exigir_same_origin=True):
+            return
         rota = urllib.parse.urlsplit(self.path).path
         try:
             if rota == "/api/estudo/exportar-excel":
@@ -1821,6 +1880,12 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
                     try:
                         cur = conn.execute("DELETE FROM registros WHERE substr(data_hora, 1, 7) = ?", (mes_iso,))
                         removidos = cur.rowcount
+                        registrar_evento_auditoria(
+                            "MES_LIMPO_EMERGENCIA",
+                            operador="ADMIN",
+                            detalhes=f"Mês {mes_br} · {removidos} registro(s) removidos · backup={bkp_db.name}",
+                            conn=conn,
+                        )
                         conn.commit()
                         conn.execute("VACUUM")
                         prox = obter_proximo_numero(conn, mes_iso)
@@ -1880,6 +1945,12 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
                     try:
                         cur = conn.execute("DELETE FROM registros WHERE substr(data_hora, 1, 4) = ?", (ano,))
                         removidos = cur.rowcount
+                        registrar_evento_auditoria(
+                            "ANO_ENCERRADO",
+                            operador="ADMIN",
+                            detalhes=f"Ano {ano} · {removidos} registro(s) arquivados · zip={caminho_zip.name} · backup={bkp_db.name}",
+                            conn=conn,
+                        )
                         conn.commit()
                         conn.execute("VACUUM")
                     finally:
@@ -2221,6 +2292,12 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
                             )
                             cid = cur.lastrowid
                             cod_final = codigo
+                        registrar_evento_auditoria(
+                            "CADASTRO_CRIADO",
+                            operador="ADMIN",
+                            detalhes=f"{tipo}: {nome}" + (f" ({cod_final})" if cod_final else ""),
+                            conn=conn,
+                        )
                         conn.commit()
                     finally:
                         conn.close()
@@ -2242,6 +2319,8 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
             self._enviar_json({"ok": False, "erro": "Rota não encontrada."}, HTTPStatus.NOT_FOUND)
         except PayloadTooLargeError as e:
             self._enviar_json({"ok": False, "erro": str(e)}, HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
+        except UnsupportedMediaTypeError as e:
+            self._enviar_json({"ok": False, "erro": str(e)}, HTTPStatus.UNSUPPORTED_MEDIA_TYPE)
         except json.JSONDecodeError:
             self._enviar_json({"ok": False, "erro": "JSON inválido no corpo da requisição."}, HTTPStatus.BAD_REQUEST)
         except Exception as e:
@@ -2249,6 +2328,8 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
 
     # ---------- PUT ----------
     def do_PUT(self):
+        if not self._validar_host_e_origem(exigir_same_origin=True):
+            return
         rota = urllib.parse.urlsplit(self.path).path
         try:
             body = self._ler_json()
@@ -2397,10 +2478,21 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
                 with DB_LOCK:
                     conn = abrir_conexao()
                     try:
-                        if obs is not None:
+                        atualizar_mwl = status_ex in ("REALIZADO", "CANCELADO")
+                        if obs is not None and atualizar_mwl:
+                            cur = conn.execute(
+                                "UPDATE registros SET status_exame = ?, mwl_status = 'REALIZADO', observacoes = ?, atualizado_em = ? WHERE id = ? AND excluido = 0",
+                                (status_ex, obs, agora_iso(), reg_id),
+                            )
+                        elif obs is not None:
                             cur = conn.execute(
                                 "UPDATE registros SET status_exame = ?, observacoes = ?, atualizado_em = ? WHERE id = ? AND excluido = 0",
                                 (status_ex, obs, agora_iso(), reg_id),
+                            )
+                        elif atualizar_mwl:
+                            cur = conn.execute(
+                                "UPDATE registros SET status_exame = ?, mwl_status = 'REALIZADO', atualizado_em = ? WHERE id = ? AND excluido = 0",
+                                (status_ex, agora_iso(), reg_id),
                             )
                         else:
                             cur = conn.execute(
@@ -2414,7 +2506,7 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
                             "STATUS_EXAME_ALTERADO",
                             registro_id=reg_id,
                             operador=self._identificar_ator(),
-                            detalhes=f"Execução -> {status_ex}",
+                            detalhes=f"Execução -> {status_ex}" + (" (MWL -> REALIZADO)" if atualizar_mwl else ""),
                             conn=conn,
                         )
                         conn.commit()
@@ -2434,6 +2526,12 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
                 clinica = str(body.get("clinica", "")).strip().upper()
                 exames = str(body.get("exames", "")).strip().upper()
                 tecnico = str(body.get("tecnico", "")).strip().upper()
+                tem_dn = "data_nascimento" in body
+                tem_sexo = "sexo" in body
+                data_nascimento = str(body.get("data_nascimento", "")).strip()[:10]
+                sexo = str(body.get("sexo", "")).strip().upper()
+                if sexo not in ("M", "F", "O"):
+                    sexo = ""
                 try:
                     incidencias = int(body.get("incidencias", 1))
                 except (ValueError, TypeError):
@@ -2449,23 +2547,42 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
                 with DB_LOCK:
                     conn = abrir_conexao()
                     try:
-                        cur = conn.execute(
+                        anterior = conn.execute(
+                            """
+                            SELECT nome, faa, medico, clinica, exames, incidencias, tecnico, data_nascimento, sexo
+                            FROM registros WHERE id = ? AND excluido = 0
+                            """,
+                            (reg_id,),
+                        ).fetchone()
+                        if not anterior:
+                            self._enviar_json({"ok": False, "erro": "Registro não encontrado."}, HTTPStatus.NOT_FOUND)
+                            return
+                        dn_final = data_nascimento if tem_dn else (anterior["data_nascimento"] or "")
+                        sexo_final = sexo if tem_sexo else (anterior["sexo"] or "")
+                        conn.execute(
                             """
                             UPDATE registros
                             SET nome = ?, faa = ?, medico = ?, clinica = ?, exames = ?,
-                                incidencias = ?, tecnico = ?, atualizado_em = ?
+                                incidencias = ?, tecnico = ?, data_nascimento = ?, sexo = ?, atualizado_em = ?
                             WHERE id = ? AND excluido = 0
                             """,
-                            (nome, faa, medico, clinica, exames, incidencias, tecnico, agora_iso(), reg_id),
+                            (nome, faa, medico, clinica, exames, incidencias, tecnico, dn_final, sexo_final, agora_iso(), reg_id),
                         )
-                        if cur.rowcount == 0:
-                            self._enviar_json({"ok": False, "erro": "Registro não encontrado."}, HTTPStatus.NOT_FOUND)
-                            return
+                        diffs = []
+                        for campo_k, novo_v in (
+                            ("nome", nome), ("faa", faa), ("medico", medico), ("clinica", clinica),
+                            ("exames", exames), ("incidencias", incidencias), ("tecnico", tecnico),
+                            ("data_nascimento", dn_final), ("sexo", sexo_final),
+                        ):
+                            ant_v = anterior[campo_k]
+                            if str(ant_v) != str(novo_v):
+                                diffs.append(f"{campo_k}: '{ant_v}'->'{novo_v}'")
+                        det_diff = "; ".join(diffs) if diffs else f"FAA {faa} · sem alterações"
                         registrar_evento_auditoria(
                             "REGISTRO_EDITADO",
                             registro_id=reg_id,
                             operador=self._identificar_ator(tecnico),
-                            detalhes=f"FAA {faa} · Exames: {exames}",
+                            detalhes=det_diff,
                             conn=conn,
                         )
                         conn.commit()
@@ -2511,6 +2628,12 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
                             "UPDATE cadastros SET nome = ?, ativo = ?, codigo = ? WHERE id = ?",
                             (novo_nome, novo_ativo, novo_codigo, cad_id),
                         )
+                        registrar_evento_auditoria(
+                            "CADASTRO_ATUALIZADO",
+                            operador="ADMIN",
+                            detalhes=f"{atual['tipo']} #{cad_id}: '{atual['nome']}'->'{novo_nome}' ativo={bool(novo_ativo)}",
+                            conn=conn,
+                        )
                         conn.commit()
                     finally:
                         conn.close()
@@ -2520,6 +2643,8 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
             self._enviar_json({"ok": False, "erro": "Rota não encontrada."}, HTTPStatus.NOT_FOUND)
         except PayloadTooLargeError as e:
             self._enviar_json({"ok": False, "erro": str(e)}, HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
+        except UnsupportedMediaTypeError as e:
+            self._enviar_json({"ok": False, "erro": str(e)}, HTTPStatus.UNSUPPORTED_MEDIA_TYPE)
         except json.JSONDecodeError:
             self._enviar_json({"ok": False, "erro": "JSON inválido no corpo da requisição."}, HTTPStatus.BAD_REQUEST)
         except sqlite3.IntegrityError:
@@ -2529,6 +2654,8 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
 
     # ---------- DELETE ----------
     def do_DELETE(self):
+        if not self._validar_host_e_origem(exigir_same_origin=True):
+            return
         rota = urllib.parse.urlsplit(self.path).path
         try:
             if rota == "/api/admin/identidade/logo":
@@ -2607,10 +2734,17 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
                 with DB_LOCK:
                     conn = abrir_conexao()
                     try:
-                        cur = conn.execute("DELETE FROM cadastros WHERE id = ?", (cad_id,))
-                        if cur.rowcount == 0:
+                        ant_cad = conn.execute("SELECT tipo, nome FROM cadastros WHERE id = ?", (cad_id,)).fetchone()
+                        if not ant_cad:
                             self._enviar_json({"ok": False, "erro": "Cadastro não encontrado."}, HTTPStatus.NOT_FOUND)
                             return
+                        conn.execute("DELETE FROM cadastros WHERE id = ?", (cad_id,))
+                        registrar_evento_auditoria(
+                            "CADASTRO_EXCLUIDO",
+                            operador="ADMIN",
+                            detalhes=f"{ant_cad['tipo']} #{cad_id}: {ant_cad['nome']}",
+                            conn=conn,
+                        )
                         conn.commit()
                     finally:
                         conn.close()
@@ -2620,6 +2754,8 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
             self._enviar_json({"ok": False, "erro": "Rota não encontrada."}, HTTPStatus.NOT_FOUND)
         except PayloadTooLargeError as e:
             self._enviar_json({"ok": False, "erro": str(e)}, HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
+        except UnsupportedMediaTypeError as e:
+            self._enviar_json({"ok": False, "erro": str(e)}, HTTPStatus.UNSUPPORTED_MEDIA_TYPE)
         except json.JSONDecodeError:
             self._enviar_json({"ok": False, "erro": "JSON inválido no corpo da requisição."}, HTTPStatus.BAD_REQUEST)
         except Exception as e:

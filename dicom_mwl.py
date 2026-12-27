@@ -152,9 +152,10 @@ def _formatar_data_nasc_dicom(data_nasc: str) -> str:
 
 
 def _gerar_accession(reg: dict) -> str:
+    """Gera AccessionNumber único e estável baseado no ID autoincremento (não repete ao zerar mês)."""
     d, _ = _iso_para_dicom_data_hora(reg.get("data_hora", ""))
-    num = int(reg.get("numero") or reg.get("id") or 0)
-    return f"{d[:6]}-{num:04d}"
+    reg_id = int(reg.get("id") or reg.get("numero") or 0)
+    return f"{d[:6]}-{reg_id:05d}"
 
 
 def _criar_item_codigo(nome_exame: str, mapa_codigos: dict, rem: bool) -> "Dataset":
@@ -287,13 +288,14 @@ class MiniRisService:
 
     def _identificar_perfil(self, cfg: dict, calling_aet: str, ip: str, q_station_aet: str, q_mod: str) -> tuple:
         """
-        Identifica se a consulta pertence ao perfil CR (Agfa) ou DR (VXvue),
-        priorizando Calling AE Title / IP permitido / ScheduledStationAETitle.
-        Retorna (nome_perfil, dict_perfil) ou (None, None).
+        Identifica se a consulta pertence ao perfil CR (Agfa) ou DR (VXvue).
+        - Em modo_restrito=True: exige Calling AE Title autorizado E (se configurado) IP autorizado.
+          NUNCA autoriza usando ScheduledStationAETitle informado na query.
+        - Em modo_restrito=False: aceita Calling AE, IP ou fallback por modalidade explícita.
         """
         c_aet = str(calling_aet or "").strip().upper()
-        q_aet = str(q_station_aet or "").strip().upper()
         q_m = str(q_mod or "").strip().upper()
+        restrito = bool(cfg.get("modo_restrito", False))
 
         for chave in ("perfil_cr", "perfil_dr"):
             p = cfg.get(chave) or {}
@@ -301,17 +303,19 @@ class MiniRisService:
                 continue
             p_ip = str(p.get("ip_permitido") or "").strip()
             p_caet = str(p.get("calling_aet") or "").strip().upper()
-            p_saet = str(p.get("station_aet") or "").strip().upper()
 
-            if p_ip and ip == p_ip:
-                return chave, p
-            if p_caet and c_aet == p_caet:
-                return chave, p
-            if p_saet and q_aet and q_aet == p_saet:
-                return chave, p
+            if restrito:
+                if p_caet and c_aet == p_caet:
+                    if not p_ip or (ip and ip == p_ip):
+                        return chave, p
+            else:
+                if p_caet and c_aet == p_caet and (not p_ip or not ip or ip == p_ip):
+                    return chave, p
+                if p_ip and ip == p_ip:
+                    return chave, p
 
         # Fallback por modalidade explícita apenas fora do modo restrito
-        if not bool(cfg.get("modo_restrito", False)) and q_m in ("CR", "DX", "DR"):
+        if not restrito and q_m in ("CR", "DX", "DR"):
             for chave in ("perfil_cr", "perfil_dr"):
                 p = cfg.get(chave) or {}
                 if p.get("ativo", True) and str(p.get("modalidade") or "").upper() == q_m:

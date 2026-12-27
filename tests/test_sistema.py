@@ -641,6 +641,88 @@ class TestSistemaRadiologia(unittest.TestCase):
         nomes_rest = [r["nome"] for r in json.loads(raw.decode())["registros"]]
         self.assertIn("PACIENTE PRE UPDATE", nomes_rest)
 
+    # 10. Hardening das auditorias externas (Modo Restrito, fila MWL, DN/Sexo, CSRF/Origin, log público e corrupção)
+    def test_10_auditoria_hardening_seguranca_e_fluxo(self):
+        token_adm = self._login_admin()
+
+        # 1. Proteção contra Host/Origin malicioso e Content-Type text/plain (CSRF)
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            self._req("/api/registros", extra_headers={"Host": "evil.example"})
+        self.assertEqual(ctx.exception.code, 403)
+
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            self._req("/api/registros", extra_headers={"Origin": "http://evil.example"})
+        self.assertEqual(ctx.exception.code, 403)
+
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            self._req("/api/registros", "POST", b'{"nome":"X"}', content_type="text/plain")
+        self.assertEqual(ctx.exception.code, 415)
+
+        # 2. /api/mwl/status público não expõe ultimos_eventos (IPs/AE Titles)
+        st, _, raw = self._req("/api/mwl/status")
+        self.assertEqual(st, 200)
+        self.assertNotIn("ultimos_eventos", json.loads(raw.decode())["mwl"])
+
+        # 3. Edição de data_nascimento e sexo + auditoria antes->depois
+        st, _, raw = self._req(
+            "/api/registros",
+            "POST",
+            {
+                "nome": "PACIENTE HARDENING",
+                "faa": "FAA-H1",
+                "medico": "DR TESTE",
+                "clinica": "ADULTO",
+                "exames": "TORAX PA",
+                "incidencias": 1,
+                "tecnico": "RACHID",
+                "data_nascimento": "1990-01-01",
+                "sexo": "M",
+            },
+        )
+        self.assertEqual(st, 201)
+        reg_id = json.loads(raw.decode())["registro"]["id"]
+
+        st, _, raw = self._req(
+            f"/api/registros/{reg_id}",
+            "PUT",
+            {
+                "nome": "PACIENTE HARDENING",
+                "faa": "FAA-H1",
+                "medico": "DR TESTE",
+                "clinica": "ADULTO",
+                "exames": "TORAX PA",
+                "incidencias": 1,
+                "tecnico": "RACHID",
+                "data_nascimento": "1992-05-20",
+                "sexo": "F",
+            },
+        )
+        self.assertEqual(st, 200)
+        reg_ed = json.loads(raw.decode())["registro"]
+        self.assertEqual(reg_ed["data_nascimento"], "1992-05-20")
+        self.assertEqual(reg_ed["sexo"], "F")
+
+        # 4. Exame CANCELADO deve sumir imediatamente da fila buscar_registros_mwl()
+        self.assertTrue(any(r["id"] == reg_id for r in servidor.buscar_registros_mwl(True)))
+        st, _, _ = self._req(f"/api/registros/{reg_id}/execucao", "PUT", {"status_exame": "CANCELADO"})
+        self.assertEqual(st, 200)
+        self.assertFalse(any(r["id"] == reg_id for r in servidor.buscar_registros_mwl(True)))
+
+        # 5. Modo Restrito DICOM: INTRUSO enviando ScheduledStationAETitle='VXVUE' deve ser bloqueado!
+        from dicom_mwl import MiniRisService, CONFIG_MWL_PADRAO, mesclar_config_mwl
+        cfg_r = mesclar_config_mwl({"modo_restrito": True})
+        svc = MiniRisService(lambda _: [])
+        p_nome, p_cfg = svc._identificar_perfil(cfg_r, "INTRUSO", "127.0.0.1", "VXVUE", "DX")
+        self.assertIsNone(p_nome)
+        self.assertIsNone(p_cfg)
+        p_nome_ok, _ = svc._identificar_perfil(cfg_r, "VXVUE", "127.0.0.1", "VXVUE", "DX")
+        self.assertEqual(p_nome_ok, "perfil_dr")
+
+        # 6. Auditoria de edição contém diff antes->depois
+        st, _, raw = self._req("/api/admin/auditoria?limit=20", token=token_adm)
+        evs = json.loads(raw.decode())["eventos"]
+        self.assertTrue(any(e["acao"] == "REGISTRO_EDITADO" and "1990-01-01" in e["detalhes"] and "1992-05-20" in e["detalhes"] for e in evs))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

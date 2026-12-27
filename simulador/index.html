@@ -341,7 +341,7 @@
           <small id="vxTabId" style="color:#93a4bd;">ID —</small>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          <button type="button" id="btnVxConcluir" class="btn-green">✅ Concluir Estudo (Enviar PACS)</button>
+          <button type="button" id="btnVxConcluir" class="btn-green">✅ Encerrar Simulação Visual</button>
           <button type="button" id="btnVxVoltar" class="btn-ghost">↩ Voltar à Worklist</button>
         </div>
       </div>
@@ -928,7 +928,7 @@
     document.getElementById('btnVxVoltar').addEventListener('click', () => trocarTelaSim('worklist'));
     document.getElementById('btnVxConcluir').addEventListener('click', () => {
       const qtdOk = etapasEstudo.filter(s => s.exposto).length;
-      setStatus(`✅ Estudo de ${estudoAtivo.patient_name} concluído (${qtdOk}/${etapasEstudo.length} imagem(ns) enviada(s) ao PACS simulado)!`, 'ok');
+      setStatus(`✅ Simulação visual de ${estudoAtivo.patient_name} concluída (${qtdOk}/${etapasEstudo.length} etapa(s) simuladas — nenhuma imagem DICOM foi gerada ou enviada ao PACS).`, 'ok');
       trocarTelaSim('worklist');
     });
 

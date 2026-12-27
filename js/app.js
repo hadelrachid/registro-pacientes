@@ -926,7 +926,18 @@ function render() {
       <tr data-id="${id}">
         <td>${escapeHtml(r.numero)}</td>
         <td>${escapeHtml(r.data)}</td>
-        <td>${editando ? `<input type="text" data-campo="nome" value="${escapeHtml(r.nome)}">` : escapeHtml(r.nome)}</td>
+        <td>${editando
+          ? `<input type="text" data-campo="nome" value="${escapeHtml(r.nome)}">
+             <div style="display:flex;gap:4px;margin-top:4px;">
+               <input type="date" data-campo="data_nascimento" value="${escapeHtml(r.data_nascimento || '')}" title="Data de Nascimento" style="font-size:11px;padding:4px 6px;">
+               <select data-campo="sexo" title="Sexo" style="width:72px;font-size:11px;padding:4px 6px;">
+                 <option value="">Sexo</option>
+                 <option value="M"${r.sexo === 'M' ? ' selected' : ''}>M</option>
+                 <option value="F"${r.sexo === 'F' ? ' selected' : ''}>F</option>
+                 <option value="O"${r.sexo === 'O' ? ' selected' : ''}>O</option>
+               </select>
+             </div>`
+          : escapeHtml(r.nome)}</td>
         <td>${editando ? `<input type="text" data-campo="faa" value="${escapeHtml(r.faa)}">` : escapeHtml(r.faa)}</td>
         <td>${editando ? montarSelectInline('medico', 'medico', r.medico) : escapeHtml(r.medico)}</td>
         <td>${editando ? montarSelectInline('clinica', 'clinica', r.clinica) : escapeHtml(r.clinica)}</td>
@@ -1003,7 +1014,13 @@ corpo.addEventListener('change', async (e) => {
       body: JSON.stringify({ status_exame: sel.value })
     });
     const reg = registros.find(r => r.id === id);
-    if (reg) reg.status_exame = sel.value;
+    if (reg) {
+      reg.status_exame = sel.value;
+      if (sel.value === 'REALIZADO' || sel.value === 'CANCELADO') {
+        reg.mwl_status = 'REALIZADO';
+        render();
+      }
+    }
     mostrarMsg('Status de execução atualizado.', 'ok');
   } catch (err) {
     mostrarMsg('Erro ao atualizar status de execução: ' + err.message, 'erro');
@@ -1023,6 +1040,8 @@ async function salvarLinha(tr, id) {
   const dados = {
     nome: campo('nome').toUpperCase(),
     faa: campo('faa').toUpperCase(),
+    data_nascimento: campo('data_nascimento'),
+    sexo: campo('sexo').toUpperCase(),
     medico: campo('medico').toUpperCase(),
     clinica: campo('clinica').toUpperCase(),
     exames: examesMarcados.join(', ').toUpperCase(),

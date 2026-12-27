@@ -229,26 +229,48 @@ def restaurar_backup_banco(
     nome_arquivo: str = "",
     db_path: Path = None,
     pasta_backups: Path = None,
+    pasta_fallback: Path = None,
 ) -> dict:
     """
-    Restaura um backup íntegro da pasta data/backups/pre-update/ para data/radiologia.db.
-    Valida SHA-256 (se presente) e PRAGMA quick_check antes de substituir o banco ativo.
+    Restaura um backup íntegro da pasta data/backups/pre-update/ (ou fallback data/backups/)
+    para data/radiologia.db. Valida SHA-256 (se presente) e PRAGMA quick_check antes de substituir.
+    Usa VACUUM INTO na cópia de segurança do banco atual para incluir transações ainda no WAL.
     """
     alvo_db = (db_path or DB_PATH).resolve()
     pasta = (pasta_backups or PRE_UPDATE_BACKUP_DIR).resolve()
-    if not pasta.is_dir():
-        return {"ok": False, "erro": "Pasta de backups pré-atualização não encontrada."}
 
+    origem = None
     if nome_arquivo:
+        if not pasta.is_dir():
+            return {"ok": False, "erro": "Pasta de backups pré-atualização não encontrada."}
         nome_limpo = Path(nome_arquivo).name
-        origem = (pasta / nome_limpo).resolve()
-        if not str(origem).startswith(str(pasta)) or not origem.is_file():
+        cand = (pasta / nome_limpo).resolve()
+        if not str(cand).startswith(str(pasta)) or not cand.is_file():
             return {"ok": False, "erro": f"Backup '{nome_limpo}' não encontrado em backups/pre-update."}
+        origem = cand
     else:
-        lista = sorted(pasta.glob("radiologia_pre_update_*.db"), key=lambda x: x.stat().st_mtime, reverse=True)
-        if not lista:
-            return {"ok": False, "erro": "Nenhum backup pré-atualização disponível para restaurar."}
-        origem = lista[0]
+        candidatos = []
+        if pasta.is_dir():
+            candidatos.extend(
+                sorted(pasta.glob("radiologia_pre_update_*.db"), key=lambda x: x.stat().st_mtime, reverse=True)
+            )
+        if pasta_fallback is not None:
+            fb = Path(pasta_fallback).resolve()
+            if fb.is_dir():
+                candidatos.extend(
+                    sorted(fb.glob("radiologia_*.db"), key=lambda x: x.stat().st_mtime, reverse=True)
+                )
+        for cand in candidatos:
+            sha_f = cand.with_suffix(".db.sha256")
+            if sha_f.is_file():
+                ok_s, _ = verificar_sha256_bytes(cand.read_bytes(), sha_f.read_text(encoding="utf-8", errors="ignore"))
+                if not ok_s:
+                    continue
+            if verificar_integridade_sqlite(cand):
+                origem = cand
+                break
+        if origem is None:
+            return {"ok": False, "erro": "Nenhum backup íntegro disponível para restaurar."}
 
     # 1. Valida SHA-256 do backup (se houver arquivo .sha256)
     sha_file = origem.with_suffix(".db.sha256")
@@ -261,16 +283,35 @@ def restaurar_backup_banco(
     if not verificar_integridade_sqlite(origem):
         return {"ok": False, "erro": f"Backup '{origem.name}' não passou na verificação de integridade SQLite."}
 
-    # 3. Salva cópia de segurança do banco atual antes de sobrescrever
+    # 3. Salva cópia consistente (incluindo WAL via VACUUM INTO) do banco atual antes de sobrescrever
     bkp_seguranca = ""
     if alvo_db.is_file():
+        pasta.mkdir(parents=True, exist_ok=True)
         ts = datetime.datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
         copia_seg = pasta / f"antes_restaurar_{ts}.db"
-        try:
-            copia_seg.write_bytes(alvo_db.read_bytes())
-            bkp_seguranca = copia_seg.name
-        except OSError:
-            pass
+        salvou_vacuum = False
+        if verificar_integridade_sqlite(alvo_db):
+            conn_seg = None
+            try:
+                conn_seg = sqlite3.connect(str(alvo_db), timeout=5.0)
+                sql_seg = str(copia_seg).replace("'", "''")
+                conn_seg.execute(f"VACUUM INTO '{sql_seg}'")
+                salvou_vacuum = True
+                bkp_seguranca = copia_seg.name
+            except Exception:
+                salvou_vacuum = False
+            finally:
+                if conn_seg is not None:
+                    try:
+                        conn_seg.close()
+                    except Exception:
+                        pass
+        if not salvou_vacuum:
+            try:
+                copia_seg.write_bytes(alvo_db.read_bytes())
+                bkp_seguranca = copia_seg.name
+            except OSError:
+                pass
 
     # 4. Substituição atômica + remoção de arquivos WAL/SHM antigos
     alvo_db.parent.mkdir(parents=True, exist_ok=True)
