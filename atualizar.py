@@ -2,10 +2,14 @@
 # -*- coding: utf-8 -*-
 """
 Atualizador portátil via GitHub Releases (100% biblioteca padrão Python).
-Preserva integralmente as pastas data/ (banco SQLite e backups) e python/.
+- Verifica integridade criptográfica SHA-256 (.zip + .zip.sha256 + manifest.json)
+- Atualização delta (grava apenas arquivos que realmente mudaram, escrita atômica)
+- Preserva integralmente as pastas data/ (banco SQLite e backups) e python/.
 """
 
 import datetime
+import hashlib
+import hmac
 import io
 import json
 import os
@@ -25,8 +29,9 @@ BACKUP_DIR = DATA_DIR / "backups"
 GITHUB_REPO = "hadelrachid/registro-pacientes"
 API_LATEST_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 
-# Pastas e extensões NUNCA sobrescritas durante uma atualização
-PASTAS_PROTEGIDAS = {"data", "python", ".git", "__pycache__"}
+# Pastas, arquivos e extensões NUNCA sobrescritos durante uma atualização
+PASTAS_PROTEGIDAS = {"data", "python", ".git", "__pycache__", "dist"}
+ARQUIVOS_INTERNOS_ZIP = {"manifest.json"}
 EXTENSOES_PROTEGIDAS = {".db", ".db-wal", ".db-shm", ".lnk"}
 
 
@@ -46,7 +51,7 @@ def _ler_versao_local() -> str:
     return "v0.0.0"
 
 
-def _http_get(url: str, timeout: int = 12) -> bytes:
+def _http_get(url: str, timeout: int = 15) -> bytes:
     req = urllib.request.Request(
         url,
         headers={
@@ -56,6 +61,37 @@ def _http_get(url: str, timeout: int = 12) -> bytes:
     )
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return resp.read()
+
+
+def extrair_sha256_texto(conteudo: str) -> str:
+    """Extrai hash SHA-256 (64 chars hex) de um arquivo .sha256 padrão."""
+    m = re.search(r"\b([a-fA-F0-9]{64})\b", str(conteudo or ""))
+    return m.group(1).lower() if m else ""
+
+
+def verificar_sha256_bytes(dados: bytes, sha256_esperado: str) -> tuple:
+    """Retorna (valido: bool, sha256_calculado: str)."""
+    esperado = extrair_sha256_texto(sha256_esperado)
+    calculado = hashlib.sha256(dados).hexdigest().lower()
+    if not esperado:
+        return False, calculado
+    return hmac.compare_digest(calculado, esperado), calculado
+
+
+def _localizar_assets_oficiais(assets: list) -> tuple:
+    """Localiza o par oficial registro-pacientes-*.zip e .zip.sha256 na Release."""
+    if not isinstance(assets, list):
+        return "", ""
+    por_nome = {
+        str(a.get("name") or ""): str(a.get("browser_download_url") or "")
+        for a in assets
+        if isinstance(a, dict)
+    }
+    for nome, url_zip in por_nome.items():
+        if re.match(r"^registro-pacientes-v[\d.]+\.zip$", nome) and url_zip:
+            url_sha = por_nome.get(f"{nome}.sha256", "")
+            return url_zip, url_sha
+    return "", ""
 
 
 def verificar_atualizacao(versao_atual: str = None) -> dict:
@@ -79,6 +115,7 @@ def verificar_atualizacao(versao_atual: str = None) -> dict:
     if not tag:
         return {"ok": False, "erro": "Nenhuma release encontrada no repositório."}
 
+    asset_zip_url, asset_sha_url = _localizar_assets_oficiais(rel.get("assets", []))
     disponivel = _parse_versao(tag) > _parse_versao(atual)
     return {
         "ok": True,
@@ -88,7 +125,9 @@ def verificar_atualizacao(versao_atual: str = None) -> dict:
         "titulo": str(rel.get("name") or tag),
         "notas": str(rel.get("body") or ""),
         "url_release": str(rel.get("html_url") or f"https://github.com/{GITHUB_REPO}/releases"),
-        "zip_url": str(rel.get("zipball_url") or ""),
+        "zip_url": asset_zip_url or str(rel.get("zipball_url") or ""),
+        "sha256_url": asset_sha_url,
+        "sha256_disponivel": bool(asset_zip_url and asset_sha_url),
         "publicado_em": str(rel.get("published_at") or ""),
     }
 
@@ -108,9 +147,120 @@ def _backup_banco_standalone() -> str:
     return destino.name
 
 
+def aplicar_pacote_zip(
+    zip_bytes: bytes,
+    base_dir: Path = None,
+    sha256_esperado: str = "",
+) -> dict:
+    """
+    Valida SHA-256 (do pacote e do manifest.json interno) e aplica apenas
+    arquivos alterados de forma atômica, preservando data/ e python/.
+    """
+    alvo_base = (base_dir or BASE_DIR).resolve()
+    sha_calculado = hashlib.sha256(zip_bytes).hexdigest().lower()
+    sha_verificado = False
+
+    if sha256_esperado:
+        valido, sha_calculado = verificar_sha256_bytes(zip_bytes, sha256_esperado)
+        if not valido:
+            return {
+                "ok": False,
+                "erro": "Falha na verificação SHA-256 do pacote baixado! Atualização abortada por segurança.",
+                "sha256_calculado": sha_calculado,
+            }
+        sha_verificado = True
+
+    atualizados = []
+    inalterados = 0
+    try:
+        with zipfile.ZipFile(io.BytesIO(zip_bytes), "r") as zf:
+            membros = [m for m in zf.infolist() if not m.is_dir()]
+            if not membros:
+                return {"ok": False, "erro": "Pacote ZIP vazio."}
+
+            # Detecta se o ZIP tem pasta raiz única (ex: zipball do GitHub) ou se é plano (pacote oficial)
+            primeiros = {Path(m.filename).parts[0] for m in membros if Path(m.filename).parts}
+            tem_pasta_raiz = (
+                len(primeiros) == 1
+                and all(len(Path(m.filename).parts) > 1 for m in membros)
+                and next(iter(primeiros)) not in {"css", "js", "img", "simulador", "tests", "tools"}
+            )
+
+            # Lê manifest.json interno (se existir) para validação SHA-256 por arquivo
+            manifest_files = {}
+            for m in membros:
+                partes = Path(m.filename).parts
+                rel_p = partes[1:] if tem_pasta_raiz else partes
+                if len(rel_p) == 1 and rel_p[0] == "manifest.json":
+                    man = json.loads(zf.read(m.filename).decode("utf-8"))
+                    if isinstance(man, dict) and isinstance(man.get("files"), dict):
+                        manifest_files = man["files"]
+                    break
+
+            # Fase 1: leitura e validação integral em memória antes de tocar no disco
+            pendentes = []
+            for m in membros:
+                partes = Path(m.filename).parts
+                rel_partes = partes[1:] if tem_pasta_raiz else partes
+                if not rel_partes or ".." in rel_partes:
+                    continue
+                if rel_partes[0] in PASTAS_PROTEGIDAS:
+                    continue
+                if len(rel_partes) == 1 and rel_partes[0] in ARQUIVOS_INTERNOS_ZIP:
+                    continue
+                rel_path = Path(*rel_partes)
+                if rel_path.suffix.lower() in EXTENSOES_PROTEGIDAS:
+                    continue
+
+                destino = (alvo_base / rel_path).resolve()
+                if not str(destino).startswith(str(alvo_base)):
+                    continue
+
+                conteudo = zf.read(m.filename)
+                rel_posix = rel_path.as_posix()
+                if manifest_files and rel_posix in manifest_files:
+                    sha_arq_esp = str(manifest_files[rel_posix].get("sha256") or "")
+                    if sha_arq_esp:
+                        ok_arq, _ = verificar_sha256_bytes(conteudo, sha_arq_esp)
+                        if not ok_arq:
+                            return {
+                                "ok": False,
+                                "erro": f"Falha na verificação SHA-256 do arquivo interno '{rel_posix}'. Atualização abortada.",
+                            }
+
+                pendentes.append((rel_posix, destino, conteudo))
+
+            # Fase 2: escrita delta + atômica (só sobrescreve arquivos que mudaram)
+            for rel_posix, destino, conteudo in pendentes:
+                if destino.is_file():
+                    sha_local = hashlib.sha256(destino.read_bytes()).hexdigest()
+                    sha_novo = hashlib.sha256(conteudo).hexdigest()
+                    if sha_local == sha_novo:
+                        inalterados += 1
+                        continue
+                destino.parent.mkdir(parents=True, exist_ok=True)
+                tmp = destino.with_suffix(destino.suffix + ".upd_tmp")
+                tmp.write_bytes(conteudo)
+                os.replace(str(tmp), str(destino))
+                atualizados.append(rel_posix)
+    except zipfile.BadZipFile:
+        return {"ok": False, "erro": "Pacote ZIP inválido ou corrompido."}
+    except Exception as e:
+        return {"ok": False, "erro": f"Erro ao aplicar arquivos da atualização: {e}"}
+
+    return {
+        "ok": True,
+        "sha256_verificado": sha_verificado,
+        "sha256": sha_calculado,
+        "arquivos_atualizados": len(atualizados),
+        "arquivos_inalterados": inalterados,
+        "lista_atualizados": atualizados,
+    }
+
+
 def aplicar_atualizacao(versao_atual: str = None, criar_backup_fn=None) -> dict:
     """
-    Baixa a última Release do GitHub e atualiza apenas arquivos de código,
+    Baixa a última Release do GitHub, valida SHA-256 e atualiza apenas arquivos alterados,
     preservando data/ (pacientes e backups) e python/.
     """
     info = verificar_atualizacao(versao_atual)
@@ -130,13 +280,16 @@ def aplicar_atualizacao(versao_atual: str = None, criar_backup_fn=None) -> dict:
     if not zip_url:
         return {"ok": False, "erro": "URL de download da release não encontrada."}
 
-    # 1. Backup preventivo do SQLite antes de tocar em qualquer arquivo
-    backup_nome = ""
-    if criar_backup_fn is not None:
-        bkp = criar_backup_fn()
-        backup_nome = bkp.name if isinstance(bkp, Path) else str(bkp or "")
-    else:
-        backup_nome = _backup_banco_standalone()
+    # 1. Baixa checksum SHA-256 oficial (se disponível na Release)
+    sha_esperado = ""
+    if info.get("sha256_url"):
+        try:
+            sha_txt = _http_get(info["sha256_url"], timeout=15).decode("utf-8", errors="ignore")
+            sha_esperado = extrair_sha256_texto(sha_txt)
+            if not sha_esperado:
+                return {"ok": False, "erro": "Arquivo .sha256 da release está inválido ou vazio."}
+        except Exception as e:
+            return {"ok": False, "erro": f"Falha ao baixar arquivo .sha256 da release: {e}"}
 
     # 2. Download do ZIP da release
     try:
@@ -144,50 +297,41 @@ def aplicar_atualizacao(versao_atual: str = None, criar_backup_fn=None) -> dict:
     except Exception as e:
         return {"ok": False, "erro": f"Falha ao baixar atualização do GitHub: {e}"}
 
-    # 3. Extração seletiva e atômica
-    atualizados = []
-    try:
-        with zipfile.ZipFile(io.BytesIO(zip_bytes), "r") as zf:
-            for member in zf.infolist():
-                if member.is_dir():
-                    continue
-                partes = Path(member.filename).parts
-                if len(partes) <= 1:
-                    continue
-                rel_partes = partes[1:]  # remove pasta raiz do zipball do GitHub
-                if ".." in rel_partes or rel_partes[0] in PASTAS_PROTEGIDAS:
-                    continue
-                rel_path = Path(*rel_partes)
-                if rel_path.suffix.lower() in EXTENSOES_PROTEGIDAS:
-                    continue
+    # 3. Backup preventivo do SQLite antes de tocar em qualquer arquivo
+    backup_nome = ""
+    if criar_backup_fn is not None:
+        bkp = criar_backup_fn()
+        backup_nome = bkp.name if isinstance(bkp, Path) else str(bkp or "")
+    else:
+        backup_nome = _backup_banco_standalone()
 
-                destino = (BASE_DIR / rel_path).resolve()
-                if not str(destino).startswith(str(BASE_DIR)):
-                    continue
+    # 4. Validação SHA-256 + aplicação delta atômica
+    res_zip = aplicar_pacote_zip(zip_bytes, base_dir=BASE_DIR, sha256_esperado=sha_esperado)
+    if not res_zip.get("ok"):
+        return res_zip
 
-                destino.parent.mkdir(parents=True, exist_ok=True)
-                conteudo = zf.read(member.filename)
-                tmp = destino.with_suffix(destino.suffix + ".upd_tmp")
-                tmp.write_bytes(conteudo)
-                os.replace(str(tmp), str(destino))
-                atualizados.append(str(rel_path).replace("\\", "/"))
-    except Exception as e:
-        return {"ok": False, "erro": f"Erro ao aplicar arquivos da atualização: {e}"}
-
+    selo = "SHA-256 verificado" if res_zip["sha256_verificado"] else "zipball"
     return {
         "ok": True,
         "atualizado": True,
         "versao_anterior": info["versao_atual"],
         "versao_nova": info["versao_remota"],
-        "arquivos_atualizados": len(atualizados),
+        "sha256_verificado": res_zip["sha256_verificado"],
+        "sha256": res_zip["sha256"],
+        "arquivos_atualizados": res_zip["arquivos_atualizados"],
+        "arquivos_inalterados": res_zip["arquivos_inalterados"],
         "backup_db": backup_nome,
-        "mensagem": f"Atualizado de {info['versao_atual']} para {info['versao_remota']} ({len(atualizados)} arquivos). Reinicie o sistema para aplicar.",
+        "mensagem": (
+            f"Atualizado de {info['versao_atual']} para {info['versao_remota']} "
+            f"({res_zip['arquivos_atualizados']} alterados, {res_zip['arquivos_inalterados']} mantidos · {selo}). "
+            "Reinicie o sistema para aplicar."
+        ),
     }
 
 
 def main():
     print("=" * 60)
-    print("  Atualizador — UPA 24 H - Eugênio de Melo (GitHub Releases)")
+    print("  Atualizador SHA-256 — Registro de Radiologia (Mini-RIS)")
     print("=" * 60)
     atual = _ler_versao_local()
     print(f"  Versão instalada: {atual}")
@@ -203,6 +347,8 @@ def main():
         return
 
     print(f"  [OK] {res.get('mensagem')}")
+    if res.get("sha256"):
+        print(f"  SHA-256         : {res['sha256']} ({'VERIFICADO' if res.get('sha256_verificado') else 'calculado'})")
     if res.get("backup_db"):
         print(f"  Backup preventivo salvo em: data/backups/{res['backup_db']}")
     print("=" * 60)

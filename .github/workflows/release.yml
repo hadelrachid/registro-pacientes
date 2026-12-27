@@ -1,0 +1,38 @@
+name: Build and Release (SHA-256)
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout código
+        uses: actions/checkout@v4
+
+      - name: Configurar Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Instalar dependências DICOM para testes
+        run: python -m pip install pydicom pynetdicom
+
+      - name: Executar suíte completa de testes
+        run: python -m unittest discover -s tests -p "test_*.py" -v
+
+      - name: Construir pacote oficial de atualização (ZIP + Manifest + SHA-256)
+        run: python tools/build_release.py --tag "${{ github.ref_name }}"
+
+      - name: Anexar ZIP e SHA-256 na Release do GitHub
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/registro-pacientes-*.zip
+            dist/registro-pacientes-*.zip.sha256
+          generate_release_notes: true

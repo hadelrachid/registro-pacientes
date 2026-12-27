@@ -539,6 +539,57 @@ class TestSistemaRadiologia(unittest.TestCase):
         st, _, _ = self._req(f"/api/admin/operadores/{op_id}", "DELETE", token=token_adm)
         self.assertEqual(st, 200)
 
+    # 9. Auto-Updater com verificação SHA-256, manifest.json, delta e proteção de data/ e python/
+    def test_09_updater_sha256(self):
+        import hashlib
+        import io
+        import zipfile
+        from pathlib import Path
+        import atualizar
+
+        with tempfile.TemporaryDirectory(prefix="upd_sha_") as td:
+            base = Path(td)
+            (base / "data").mkdir()
+            (base / "python").mkdir()
+            (base / "data" / "radiologia.db").write_bytes(b"DB_ORIGINAL_INTACTO")
+            (base / "python" / "python.exe").write_bytes(b"PY_ORIGINAL_INTACTO")
+            (base / "igual.txt").write_bytes(b"MESMO_CONTEUDO")
+            (base / "mudou.txt").write_bytes(b"VERSAO_ANTIGA")
+
+            # Monta ZIP oficial com manifest.json + tentativa maliciosa de sobrescrever data/ e python/
+            buf = io.BytesIO()
+            man = {
+                "version": "v1.4.0",
+                "files": {
+                    "igual.txt": {"sha256": hashlib.sha256(b"MESMO_CONTEUDO").hexdigest()},
+                    "mudou.txt": {"sha256": hashlib.sha256(b"VERSAO_NOVA").hexdigest()},
+                },
+            }
+            with zipfile.ZipFile(buf, "w") as zf:
+                zf.writestr("igual.txt", b"MESMO_CONTEUDO")
+                zf.writestr("mudou.txt", b"VERSAO_NOVA")
+                zf.writestr("data/radiologia.db", b"SOBRESCRITO")
+                zf.writestr("python/python.exe", b"SOBRESCRITO")
+                zf.writestr("manifest.json", json.dumps(man))
+            zip_bytes = buf.getvalue()
+            sha_ok = hashlib.sha256(zip_bytes).hexdigest()
+
+            # 1. SHA-256 errado deve abortar sem tocar em nenhum arquivo
+            res_bad = atualizar.aplicar_pacote_zip(zip_bytes, base_dir=base, sha256_esperado="0" * 64)
+            self.assertFalse(res_bad["ok"])
+            self.assertEqual((base / "mudou.txt").read_bytes(), b"VERSAO_ANTIGA")
+
+            # 2. SHA-256 válido aplica atualização delta e protege data/ e python/
+            res_ok = atualizar.aplicar_pacote_zip(zip_bytes, base_dir=base, sha256_esperado=f"{sha_ok}  registro-pacientes-v1.4.0.zip")
+            self.assertTrue(res_ok["ok"])
+            self.assertTrue(res_ok["sha256_verificado"])
+            self.assertEqual(res_ok["arquivos_atualizados"], 1)
+            self.assertEqual(res_ok["arquivos_inalterados"], 1)
+            self.assertEqual((base / "mudou.txt").read_bytes(), b"VERSAO_NOVA")
+            self.assertEqual((base / "data" / "radiologia.db").read_bytes(), b"DB_ORIGINAL_INTACTO")
+            self.assertEqual((base / "python" / "python.exe").read_bytes(), b"PY_ORIGINAL_INTACTO")
+            self.assertFalse((base / "manifest.json").exists())
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -1,5 +1,6 @@
 # Runtime portátil Python (baixado separadamente do python.org)
 python/
+dist/
 __pycache__/
 *.pyc
 
