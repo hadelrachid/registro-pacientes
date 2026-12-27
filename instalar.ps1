@@ -140,21 +140,23 @@ if (-not $Silent) {
     & $PythonExe -c "import os, sys; sys.path.insert(0, '.'); import servidor; servidor.inicializar_banco(); servidor.salvar_identidade({'titulo': os.environ['INST_TITULO'], 'subtitulo': os.environ['INST_SUBTITULO']}); print('      Identidade salva no banco SQLite!')"
     Remove-Item Env:INST_TITULO, Env:INST_SUBTITULO -ErrorAction SilentlyContinue
 
-    $respAtalho = Read-Host "      Criar atalho com icone de olho na Area de Trabalho? (S/n) [S]"
+    $respAtalho = Read-Host "      Criar atalho com icone de olho na Area de Trabalho e nesta pasta? (S/n) [S]"
     if ([string]::IsNullOrWhiteSpace($respAtalho) -or $respAtalho.Trim().ToUpper().StartsWith('S')) {
         $ws = New-Object -ComObject WScript.Shell
         $desk = [Environment]::GetFolderPath('Desktop')
         $nomeLimpo = ($titulo -replace '[\\/:*?"<>|]', ' ').Trim()
         if ([string]::IsNullOrWhiteSpace($nomeLimpo)) { $nomeLimpo = 'Registro de Radiologia' }
-        $lnkPath = Join-Path $desk ($nomeLimpo + '.lnk')
-        $lnk = $ws.CreateShortcut($lnkPath)
-        $lnk.TargetPath = Join-Path $BaseDir 'iniciar.bat'
-        $lnk.WorkingDirectory = $BaseDir
-        $lnk.IconLocation = (Join-Path $BaseDir 'img\olho.ico') + ',0'
-        $lnk.WindowStyle = 7
-        $lnk.Description = "$titulo - Registro de Radiologia (Mini-RIS)"
-        $lnk.Save()
-        Write-Host "      Atalho criado na Area de Trabalho: $nomeLimpo.lnk" -ForegroundColor Green
+        foreach ($destinoDir in @($desk, $BaseDir)) {
+            $lnkPath = Join-Path $destinoDir ($nomeLimpo + '.lnk')
+            $lnk = $ws.CreateShortcut($lnkPath)
+            $lnk.TargetPath = Join-Path $BaseDir 'iniciar.bat'
+            $lnk.WorkingDirectory = $BaseDir
+            $lnk.IconLocation = (Join-Path $BaseDir 'img\olho.ico') + ',0'
+            $lnk.WindowStyle = 7
+            $lnk.Description = "$titulo - Registro de Radiologia (Mini-RIS)"
+            $lnk.Save()
+            Write-Host "      Atalho criado: $lnkPath" -ForegroundColor Green
+        }
     }
 
     Write-Host ""
