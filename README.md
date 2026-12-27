@@ -46,7 +46,7 @@ Mantivemos a arquitetura intencionalmente enxuta para facilitar a manutenção e
 
 ---
 
-## O que o sistema já faz (`v1.4.3`)
+## O que o sistema já faz (`v1.4.4`)
 
 ### 1. Identidade Visual Configurável (White-Label para qualquer Unidade)
 * **Título, Subtítulo e Logotipo personalizáveis** diretamente em **🔐 Admin → 🗄️ Arquivo & Limpeza** (sem editar código).

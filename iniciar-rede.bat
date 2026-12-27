@@ -4,6 +4,17 @@ cd /d "%~dp0"
 title UPA 24 H - Eugenio de Melo (MODO REDE LOCAL)
 
 set "PYTHON_EXE="
+
+if not exist "%~dp0python\python.exe" (
+    if exist "%~dp0instalar.ps1" (
+        echo.
+        echo [Primeira execucao] Configurando Python portatil + bibliotecas DICOM...
+        echo Aguarde alguns segundos...
+        echo.
+        powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0instalar.ps1" -Silent
+    )
+)
+
 if exist "%~dp0python\python.exe" (
     set "PYTHON_EXE=%~dp0python\python.exe"
 ) else (
@@ -12,7 +23,7 @@ if exist "%~dp0python\python.exe" (
 )
 
 if "%PYTHON_EXE%"=="" (
-    echo [ERRO] Python nao encontrado.
+    echo [ERRO] Python nao encontrado. Execute "instalar.bat" com internet para preparar a pasta python\.
     pause
     exit /b 1
 )

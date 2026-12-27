@@ -4,6 +4,12 @@ cd /d "%~dp0"
 title Simulador Visual DR (VXvue) e CR (Agfa CR 15-X)
 
 set "PYTHON_EXE="
+if not exist "%~dp0python\python.exe" (
+    if exist "%~dp0instalar.ps1" (
+        echo [Primeira execucao] Configurando Python portatil + bibliotecas DICOM...
+        powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0instalar.ps1" -Silent
+    )
+)
 if exist "%~dp0python\python.exe" (
     set "PYTHON_EXE=%~dp0python\python.exe"
 ) else (

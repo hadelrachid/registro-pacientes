@@ -479,7 +479,10 @@ class MiniRisService:
 
             if not DICOM_DISPONIVEL:
                 self._rodando = False
-                self._erro = f"Bibliotecas pydicom/pynetdicom indisponíveis: {DICOM_ERRO_IMPORT}"
+                self._erro = (
+                    f"Bibliotecas pydicom/pynetdicom indisponíveis ({DICOM_ERRO_IMPORT}). "
+                    "Execute instalar.bat para baixar automaticamente o ambiente portátil DICOM."
+                )
                 return self.status()
 
             try:

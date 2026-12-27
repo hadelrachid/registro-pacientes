@@ -5,6 +5,16 @@ title UPA 24 H - Eugenio de Melo - Prefeitura de Sao Jose dos Campos/SP
 
 set "PYTHON_EXE="
 
+if not exist "%~dp0python\python.exe" (
+    if exist "%~dp0instalar.ps1" (
+        echo.
+        echo [Primeira execucao] Configurando Python portatil + bibliotecas DICOM...
+        echo Aguarde alguns segundos...
+        echo.
+        powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0instalar.ps1" -Silent
+    )
+)
+
 if exist "%~dp0python\python.exe" (
     set "PYTHON_EXE=%~dp0python\python.exe"
 ) else (
@@ -21,9 +31,8 @@ if exist "%~dp0python\python.exe" (
 
 if "%PYTHON_EXE%"=="" (
     echo.
-    echo [ERRO] Python nao encontrado.
-    echo Coloque a pasta embutida do Python em "%~dp0python\python.exe"
-    echo ou instale o Python 3.8+ no computador.
+    echo [ERRO] Python nao encontrado e nao foi possivel baixar o ambiente portatil.
+    echo Execute "instalar.bat" em um computador com internet para preparar a pasta python\.
     echo.
     pause
     exit /b 1
