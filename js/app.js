@@ -1016,10 +1016,8 @@ corpo.addEventListener('change', async (e) => {
     const reg = registros.find(r => r.id === id);
     if (reg) {
       reg.status_exame = sel.value;
-      if (sel.value === 'REALIZADO' || sel.value === 'CANCELADO') {
-        reg.mwl_status = 'REALIZADO';
-        render();
-      }
+      reg.mwl_status = (sel.value === 'REALIZADO' || sel.value === 'CANCELADO') ? 'REALIZADO' : 'PENDENTE';
+      render();
     }
     mostrarMsg('Status de execução atualizado.', 'ok');
   } catch (err) {

@@ -251,15 +251,16 @@ def restaurar_backup_banco(
     else:
         candidatos = []
         if pasta.is_dir():
-            candidatos.extend(
-                sorted(pasta.glob("radiologia_pre_update_*.db"), key=lambda x: x.stat().st_mtime, reverse=True)
-            )
+            candidatos.extend(pasta.glob("radiologia_pre_update_*.db"))
         if pasta_fallback is not None:
             fb = Path(pasta_fallback).resolve()
             if fb.is_dir():
                 candidatos.extend(
-                    sorted(fb.glob("radiologia_*.db"), key=lambda x: x.stat().st_mtime, reverse=True)
+                    p for p in fb.glob("radiologia_*.db")
+                    if not p.name.startswith("radiologia_corrompido_")
                 )
+        # Ordena todos (pre-update + diários + manuais) pelo mais recente primeiro
+        candidatos.sort(key=lambda x: x.stat().st_mtime, reverse=True)
         for cand in candidatos:
             sha_f = cand.with_suffix(".db.sha256")
             if sha_f.is_file():

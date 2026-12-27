@@ -62,7 +62,7 @@ LOGO_CUSTOM_PATH = DATA_DIR / "logo_custom.png"
 LOGO_PADRAO_PATH = BASE_DIR / "img" / "logo.png"
 EXCEL_ORIGEM = DATA_DIR / "REGISTRO DE PACIENTES.xlsx"
 
-APP_VERSION = "v1.4.2"
+APP_VERSION = "v1.4.3"
 IDENTIDADE_PADRAO = {
     "titulo": "UPA 24 H - Eugênio de Melo",
     "subtitulo": "Prefeitura de São José dos Campos/SP",
@@ -83,6 +83,7 @@ DB_LOCK = threading.RLock()
 ADMIN_TOKENS = {}       # token -> timestamp expiração
 OPERADOR_TOKENS = {}    # token -> {"id", "usuario", "nome", "perfil", "exp"}
 LOGIN_TENTATIVAS = {}   # ip -> {"falhas": int, "bloqueado_ate": float}
+_HOSTS_CACHE = {"ts": 0.0, "hosts": set()}
 SENHA_ADMIN_PADRAO = "1234"
 ALLOWED_STATIC_DIRS = {"css", "js", "img"}
 ALLOWED_STATIC_FILES = {"index.html", "favicon.ico"}
@@ -386,16 +387,24 @@ def abrir_conexao() -> sqlite3.Connection:
 
 
 def inicializar_banco() -> dict:
-    """Cria tabelas, recupera automaticamente de backup (pre-update ou backups/) se corrompido e garante backup diário."""
+    """Cria tabelas, recupera automaticamente do backup íntegro mais recente se corrompido e bloqueia se irrecuperável."""
     with DB_LOCK:
         recuperado_de = None
-        if DB_PATH.is_file() and not verificar_integridade_sqlite(DB_PATH):
-            ts_cor = datetime.datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
-            destino_cor = DATA_DIR / f"radiologia_corrompido_{ts_cor}.db"
-            try:
-                DB_PATH.replace(destino_cor)
-            except OSError:
-                pass
+        flag_corrompido = DATA_DIR / ".banco_corrompido.flag"
+        corrompido_agora = DB_PATH.is_file() and not verificar_integridade_sqlite(DB_PATH)
+        pendente_corrupcao = (not DB_PATH.is_file()) and flag_corrompido.is_file()
+
+        if corrompido_agora or pendente_corrupcao:
+            if corrompido_agora:
+                ts_cor = datetime.datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+                destino_cor = DATA_DIR / f"radiologia_corrompido_{ts_cor}.db"
+                try:
+                    DB_PATH.replace(destino_cor)
+                except OSError:
+                    pass
+                DATA_DIR.mkdir(parents=True, exist_ok=True)
+                flag_corrompido.write_text(f"{destino_cor.name}\n", encoding="utf-8")
+
             res_rec = restaurar_backup_banco(
                 "",
                 db_path=DB_PATH,
@@ -404,12 +413,18 @@ def inicializar_banco() -> dict:
             )
             if res_rec.get("ok"):
                 recuperado_de = res_rec.get("arquivo_restaurado")
+                if flag_corrompido.is_file():
+                    try:
+                        flag_corrompido.unlink()
+                    except OSError:
+                        pass
                 sys.stderr.write(f"[RECUPERAÇÃO AUTOMÁTICA] Banco restaurado a partir de {recuperado_de}\n")
                 sys.stderr.flush()
             else:
+                nome_cor = flag_corrompido.read_text(encoding="utf-8").strip() if flag_corrompido.is_file() else "radiologia.db"
                 raise RuntimeError(
-                    f"Banco de dados corrompido (preservado em '{destino_cor.name}') e nenhum backup íntegro foi encontrado em data/backups/. "
-                    "Inicialização interrompida para evitar abertura de banco vazio."
+                    f"Banco de dados corrompido (preservado em '{nome_cor}') e nenhum backup íntegro foi encontrado em data/backups/. "
+                    "Inicialização bloqueada para impedir a criação de um banco vazio. Restaure um backup válido ou remova data/.banco_corrompido.flag conscientemente."
                 )
 
         conn = abrir_conexao()
@@ -1037,19 +1052,35 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
         self.wfile.write(corpo)
 
     def _hosts_permitidos(self) -> set:
+        agora = time.time()
+        if agora - _HOSTS_CACHE["ts"] < 60.0 and _HOSTS_CACHE["hosts"]:
+            return _HOSTS_CACHE["hosts"]
         permitidos = {"127.0.0.1", "localhost", "::1"}
         try:
             ip_loc = detectar_ip_local()
             if ip_loc:
-                permitidos.add(ip_loc)
+                permitidos.add(ip_loc.lower())
+        except Exception:
+            pass
+        try:
+            hn = socket.gethostname()
+            if hn:
+                permitidos.add(hn.lower())
+                permitidos.add(f"{hn.lower()}.local")
+                for info in socket.getaddrinfo(hn, None):
+                    addr = info[4][0]
+                    if addr:
+                        permitidos.add(addr.split("%")[0].lower())
         except Exception:
             pass
         try:
             srv_addr = self.server.server_address[0]
             if srv_addr and srv_addr != "0.0.0.0":
-                permitidos.add(srv_addr)
+                permitidos.add(srv_addr.lower())
         except Exception:
             pass
+        _HOSTS_CACHE["hosts"] = permitidos
+        _HOSTS_CACHE["ts"] = agora
         return permitidos
 
     def _validar_host_e_origem(self, exigir_same_origin: bool = False) -> bool:
@@ -1273,7 +1304,8 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
 
             if rota == "/api/mwl/status":
                 st_pub = dict(MINI_RIS.status())
-                st_pub.pop("ultimos_eventos", None)
+                if not self._eh_admin():
+                    st_pub.pop("eventos", None)
                 self._enviar_json({"ok": True, "mwl": st_pub})
                 return
 
@@ -2478,26 +2510,16 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
                 with DB_LOCK:
                     conn = abrir_conexao()
                     try:
-                        atualizar_mwl = status_ex in ("REALIZADO", "CANCELADO")
-                        if obs is not None and atualizar_mwl:
+                        novo_mwl = "REALIZADO" if status_ex in ("REALIZADO", "CANCELADO") else "PENDENTE"
+                        if obs is not None:
                             cur = conn.execute(
-                                "UPDATE registros SET status_exame = ?, mwl_status = 'REALIZADO', observacoes = ?, atualizado_em = ? WHERE id = ? AND excluido = 0",
-                                (status_ex, obs, agora_iso(), reg_id),
-                            )
-                        elif obs is not None:
-                            cur = conn.execute(
-                                "UPDATE registros SET status_exame = ?, observacoes = ?, atualizado_em = ? WHERE id = ? AND excluido = 0",
-                                (status_ex, obs, agora_iso(), reg_id),
-                            )
-                        elif atualizar_mwl:
-                            cur = conn.execute(
-                                "UPDATE registros SET status_exame = ?, mwl_status = 'REALIZADO', atualizado_em = ? WHERE id = ? AND excluido = 0",
-                                (status_ex, agora_iso(), reg_id),
+                                "UPDATE registros SET status_exame = ?, mwl_status = ?, observacoes = ?, atualizado_em = ? WHERE id = ? AND excluido = 0",
+                                (status_ex, novo_mwl, obs, agora_iso(), reg_id),
                             )
                         else:
                             cur = conn.execute(
-                                "UPDATE registros SET status_exame = ?, atualizado_em = ? WHERE id = ? AND excluido = 0",
-                                (status_ex, agora_iso(), reg_id),
+                                "UPDATE registros SET status_exame = ?, mwl_status = ?, atualizado_em = ? WHERE id = ? AND excluido = 0",
+                                (status_ex, novo_mwl, agora_iso(), reg_id),
                             )
                         if cur.rowcount == 0:
                             self._enviar_json({"ok": False, "erro": "Registro não encontrado."}, HTTPStatus.NOT_FOUND)
@@ -2506,13 +2528,13 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
                             "STATUS_EXAME_ALTERADO",
                             registro_id=reg_id,
                             operador=self._identificar_ator(),
-                            detalhes=f"Execução -> {status_ex}" + (" (MWL -> REALIZADO)" if atualizar_mwl else ""),
+                            detalhes=f"Execução -> {status_ex} (MWL -> {novo_mwl})",
                             conn=conn,
                         )
                         conn.commit()
                     finally:
                         conn.close()
-                self._enviar_json({"ok": True, "id": reg_id, "status_exame": status_ex})
+                self._enviar_json({"ok": True, "id": reg_id, "status_exame": status_ex, "mwl_status": novo_mwl})
                 return
 
             m_reg = re.match(r"^/api/registros/(\d+)$", rota)

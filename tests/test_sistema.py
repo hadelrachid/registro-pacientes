@@ -658,10 +658,18 @@ class TestSistemaRadiologia(unittest.TestCase):
             self._req("/api/registros", "POST", b'{"nome":"X"}', content_type="text/plain")
         self.assertEqual(ctx.exception.code, 415)
 
-        # 2. /api/mwl/status público não expõe ultimos_eventos (IPs/AE Titles)
+        # 2. /api/mwl/status público não expõe "eventos" (IPs/AE Titles), mas Admin recebe
         st, _, raw = self._req("/api/mwl/status")
         self.assertEqual(st, 200)
-        self.assertNotIn("ultimos_eventos", json.loads(raw.decode())["mwl"])
+        self.assertNotIn("eventos", json.loads(raw.decode())["mwl"])
+        st, _, raw = self._req("/api/mwl/status", token=token_adm)
+        self.assertEqual(st, 200)
+        self.assertIn("eventos", json.loads(raw.decode())["mwl"])
+
+        # 2b. Host com o nome da máquina (hostname) deve ser aceito (200)
+        import socket as _sock
+        st, _, _ = self._req("/api/status", extra_headers={"Host": _sock.gethostname()})
+        self.assertEqual(st, 200)
 
         # 3. Edição de data_nascimento e sexo + auditoria antes->depois
         st, _, raw = self._req(
@@ -702,11 +710,15 @@ class TestSistemaRadiologia(unittest.TestCase):
         self.assertEqual(reg_ed["data_nascimento"], "1992-05-20")
         self.assertEqual(reg_ed["sexo"], "F")
 
-        # 4. Exame CANCELADO deve sumir imediatamente da fila buscar_registros_mwl()
+        # 4. Exame CANCELADO some da fila e voltar para NAO_INICIADO devolve à fila (mwl_status=PENDENTE)
         self.assertTrue(any(r["id"] == reg_id for r in servidor.buscar_registros_mwl(True)))
         st, _, _ = self._req(f"/api/registros/{reg_id}/execucao", "PUT", {"status_exame": "CANCELADO"})
         self.assertEqual(st, 200)
         self.assertFalse(any(r["id"] == reg_id for r in servidor.buscar_registros_mwl(True)))
+        st, _, raw = self._req(f"/api/registros/{reg_id}/execucao", "PUT", {"status_exame": "NAO_INICIADO"})
+        self.assertEqual(st, 200)
+        self.assertEqual(json.loads(raw.decode())["mwl_status"], "PENDENTE")
+        self.assertTrue(any(r["id"] == reg_id for r in servidor.buscar_registros_mwl(True)))
 
         # 5. Modo Restrito DICOM: INTRUSO enviando ScheduledStationAETitle='VXVUE' deve ser bloqueado!
         from dicom_mwl import MiniRisService, CONFIG_MWL_PADRAO, mesclar_config_mwl
@@ -722,6 +734,54 @@ class TestSistemaRadiologia(unittest.TestCase):
         st, _, raw = self._req("/api/admin/auditoria?limit=20", token=token_adm)
         evs = json.loads(raw.decode())["eventos"]
         self.assertTrue(any(e["acao"] == "REGISTRO_EDITADO" and "1990-01-01" in e["detalhes"] and "1992-05-20" in e["detalhes"] for e in evs))
+
+        # 7. Banco corrompido sem backup deve bloquear na 1ª E na 2ª tentativa (nunca abrir vazio!)
+        import os as _os
+        import sqlite3 as _sq
+        from pathlib import Path as _P
+        import atualizar as _upd
+
+        with tempfile.TemporaryDirectory(prefix="cor_test_") as td_cor:
+            orig_d, orig_db, orig_b = servidor.DATA_DIR, servidor.DB_PATH, servidor.BACKUP_DIR
+            try:
+                servidor.DATA_DIR = _P(td_cor) / "data"
+                servidor.DB_PATH = servidor.DATA_DIR / "radiologia.db"
+                servidor.BACKUP_DIR = servidor.DATA_DIR / "backups"
+                servidor.DATA_DIR.mkdir(parents=True, exist_ok=True)
+                servidor.DB_PATH.write_bytes(b"NAO_EH_SQLITE_CORROMPIDO")
+                with self.assertRaises(RuntimeError):
+                    servidor.inicializar_banco()
+                # 2ª tentativa deve continuar bloqueando!
+                with self.assertRaises(RuntimeError):
+                    servidor.inicializar_banco()
+                self.assertFalse(servidor.DB_PATH.exists())
+            finally:
+                servidor.DATA_DIR, servidor.DB_PATH, servidor.BACKUP_DIR = orig_d, orig_db, orig_b
+
+        # 8. Recuperação automática escolhe o backup íntegro MAIS RECENTE entre pre-update e backups/
+        with tempfile.TemporaryDirectory(prefix="rec_recent_") as td_rec:
+            p_base = _P(td_rec)
+            p_pre = p_base / "pre-update"
+            p_bkp = p_base / "backups"
+            p_pre.mkdir()
+            p_bkp.mkdir()
+            db_velho = p_pre / "radiologia_pre_update_v1_para_v2_2026-01-01.db"
+            db_novo = p_bkp / "radiologia_manual_2026-01-02.db"
+            for arq_db, val in ((db_velho, "VELHO"), (db_novo, "NOVO")):
+                c = _sq.connect(str(arq_db))
+                c.execute("CREATE TABLE t (v TEXT)")
+                c.execute("INSERT INTO t VALUES (?)", (val,))
+                c.commit()
+                c.close()
+            _os.utime(db_velho, (1_700_000_000, 1_700_000_000))
+            _os.utime(db_novo, (1_800_000_000, 1_800_000_000))
+            alvo_db = p_base / "radiologia.db"
+            res_rec = _upd.restaurar_backup_banco("", db_path=alvo_db, pasta_backups=p_pre, pasta_fallback=p_bkp)
+            self.assertTrue(res_rec["ok"])
+            self.assertEqual(res_rec["arquivo_restaurado"], db_novo.name)
+            c = _sq.connect(str(alvo_db))
+            self.assertEqual(c.execute("SELECT v FROM t").fetchone()[0], "NOVO")
+            c.close()
 
 
 if __name__ == "__main__":
