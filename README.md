@@ -46,7 +46,7 @@ Mantivemos a arquitetura intencionalmente enxuta para facilitar a manutenção e
 
 ---
 
-## O que o sistema já faz (`v1.3.2`)
+## O que o sistema já faz (`v1.3.3`)
 
 ### 1. Identidade Visual Configurável (White-Label para qualquer Unidade)
 * **Título, Subtítulo e Logotipo personalizáveis** diretamente em **🔐 Admin → 🗄️ Arquivo & Limpeza** (sem editar código).
@@ -54,7 +54,7 @@ Mantivemos a arquitetura intencionalmente enxuta para facilitar a manutenção e
 
 ### 2. Registro, Livro Digital e Auditoria
 * **Numeração mensal automática:** reinicia em `1` a cada novo mês, seguindo o livro de registro radiológico.
-* **Exames multi-valorados em janela retrátil:** selecione múltiplos exames (ex.: `TÓRAX PA`, `TÓRAX AP`, `ABDOME SIMPLES`, `BACIA`) com filtro rápido, sugestão automática de incidências e **códigos DICOM estáveis** editáveis (`🏷️`).
+* **Exames multi-valorados em janela retrátil (registro e consulta):** no cadastro, selecione múltiplos exames (ex.: `TÓRAX PA`, `TÓRAX AP`, `ABDOME SIMPLES`, `BACIA`) com filtro rápido, sugestão automática de incidências e **códigos DICOM estáveis** editáveis (`🏷️`); na aba **Consultar** (`v1.3.3`), pacientes com 2 ou mais exames aparecem de forma compacta com badge **`+N ▾`** que abre um painel retrátil flutuante com todos os exames em *chips*, mantendo a tabela sempre alinhada.
 * **Técnico em combobox editável:** escolha da lista oficial ou digite livremente em caso de plantonista substituto.
 * **Separação de Status MWL × Status de Execução:** controle independente entre fila Worklist (`⏳ MWL` / `✅ MWL`) e execução do exame (`Não iniciado`, `Em andamento`, `Realizado`, `Cancelado`).
 * **Histórico de Auditoria (`registro_eventos`):** trilha imutável registrando criações, edições, exclusões lógicas e mudanças de status, consultável na aba Admin.
