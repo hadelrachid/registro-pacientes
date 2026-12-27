@@ -37,6 +37,7 @@ document.querySelectorAll('.admin-subabas button').forEach(btn => {
     } else if (alvo === 'encerrar') {
       preencherAnosEncerrar();
       carregarAuditoria();
+      carregarBackupsPreUpdate();
     }
   });
 });
@@ -969,6 +970,54 @@ async function carregarAuditoria() {
 }
 
 document.getElementById('btnAtualizarAuditoria')?.addEventListener('click', carregarAuditoria);
+
+/* ===== BACKUPS PRÉ-ATUALIZAÇÃO (RESTAURAÇÃO) ===== */
+async function carregarBackupsPreUpdate() {
+  const sel = document.getElementById('selectBackupPreUpdate');
+  if (!sel || !adminAutenticado) return;
+  try {
+    const res = await api('/api/admin/backups/pre-update');
+    const lista = res.backups || [];
+    if (!lista.length) {
+      sel.innerHTML = '<option value="">— Nenhum backup em data/backups/pre-update/ —</option>';
+      return;
+    }
+    sel.innerHTML = lista.map(b =>
+      `<option value="${escapeHtml(b.arquivo)}">${escapeHtml(b.data)} · ${escapeHtml(b.arquivo)} (${b.tamanho_kb} KB${b.tem_sha256 ? ' · SHA-256' : ''})</option>`
+    ).join('');
+  } catch (err) {
+    sel.innerHTML = `<option value="">Erro ao listar backups: ${escapeHtml(err.message)}</option>`;
+  }
+}
+
+document.getElementById('btnAtualizarListaPreUpdate')?.addEventListener('click', carregarBackupsPreUpdate);
+
+document.getElementById('btnRestaurarPreUpdate')?.addEventListener('click', async () => {
+  const sel = document.getElementById('selectBackupPreUpdate');
+  const arquivo = sel?.value || '';
+  if (!arquivo) {
+    mostrarMsg('Nenhum backup pré-atualização selecionado para restaurar.', 'erro');
+    return;
+  }
+  if (!confirm(
+    `Restaurar o banco de dados a partir de "${arquivo}"?\n\n` +
+    `O banco atual será salvo como cópia de segurança em data/backups/pre-update/ antes da restauração.`
+  )) return;
+
+  try {
+    const res = await api('/api/admin/backups/restaurar', {
+      method: 'POST',
+      body: JSON.stringify({ arquivo })
+    });
+    mostrarMsg(res.mensagem || 'Backup restaurado com sucesso!', 'ok');
+    await recarregarRegistros();
+    await recarregarCadastros();
+    await carregarBackupsPreUpdate();
+    await carregarAuditoria();
+  } catch (err) {
+    mostrarMsg('Erro ao restaurar backup: ' + err.message, 'erro');
+  }
+});
 
 /* ===== CONTROLE DE PLANTÃO & OPERADORES (ADMIN) ===== */
 async function carregarAdminPlantao() {

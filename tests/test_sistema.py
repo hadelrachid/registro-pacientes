@@ -590,6 +590,57 @@ class TestSistemaRadiologia(unittest.TestCase):
             self.assertEqual((base / "python" / "python.exe").read_bytes(), b"PY_ORIGINAL_INTACTO")
             self.assertFalse((base / "manifest.json").exists())
 
+        # 3. Backup dedicado em data/backups/pre-update/ + restauração via API Admin
+        token_adm = self._login_admin()
+        st, _, raw = self._req(
+            "/api/registros",
+            "POST",
+            {
+                "nome": "PACIENTE PRE UPDATE",
+                "faa": "FAA-PRE1",
+                "medico": "DR TESTE",
+                "clinica": "ADULTO",
+                "exames": "TORAX PA",
+                "incidencias": 1,
+                "tecnico": "RACHID",
+            },
+        )
+        self.assertEqual(st, 201)
+
+        bkp_path = atualizar.criar_backup_pre_update(
+            versao_atual="v1.4.0",
+            versao_nova="v1.4.1",
+            db_path=servidor.DB_PATH,
+            pasta_destino=servidor.BACKUP_DIR / "pre-update",
+        )
+        self.assertIsNotNone(bkp_path)
+        self.assertTrue(bkp_path.is_file())
+        self.assertTrue(bkp_path.with_suffix(".db.sha256").is_file())
+
+        st, _, raw = self._req("/api/admin/backups/pre-update", token=token_adm)
+        self.assertEqual(st, 200)
+        bkp_lista = json.loads(raw.decode())["backups"]
+        self.assertTrue(any(b["arquivo"] == bkp_path.name and b["tem_sha256"] for b in bkp_lista))
+
+        # Simula perda/limpeza do banco após o backup e restaura pelo endpoint Admin
+        st, _, _ = self._req("/api/admin/limpar-mes", "POST", {}, token=token_adm)
+        self.assertEqual(st, 200)
+        st, _, raw = self._req("/api/registros")
+        self.assertEqual(len(json.loads(raw.decode())["registros"]), 0)
+
+        st, _, raw = self._req(
+            "/api/admin/backups/restaurar",
+            "POST",
+            {"arquivo": bkp_path.name},
+            token=token_adm,
+        )
+        self.assertEqual(st, 200)
+        self.assertTrue(json.loads(raw.decode())["ok"])
+
+        st, _, raw = self._req("/api/registros")
+        nomes_rest = [r["nome"] for r in json.loads(raw.decode())["registros"]]
+        self.assertIn("PACIENTE PRE UPDATE", nomes_rest)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

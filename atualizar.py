@@ -25,6 +25,8 @@ BASE_DIR = Path(__file__).resolve().parent
 DATA_DIR = BASE_DIR / "data"
 DB_PATH = DATA_DIR / "radiologia.db"
 BACKUP_DIR = DATA_DIR / "backups"
+PRE_UPDATE_BACKUP_DIR = BACKUP_DIR / "pre-update"
+MAX_BACKUPS_PRE_UPDATE = 15
 
 GITHUB_REPO = "hadelrachid/registro-pacientes"
 API_LATEST_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
@@ -132,19 +134,166 @@ def verificar_atualizacao(versao_atual: str = None) -> dict:
     }
 
 
-def _backup_banco_standalone() -> str:
-    if not DB_PATH.exists():
-        return ""
-    BACKUP_DIR.mkdir(parents=True, exist_ok=True)
-    ts = datetime.datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
-    destino = BACKUP_DIR / f"radiologia_pre_update_{ts}.db"
-    conn = sqlite3.connect(str(DB_PATH), timeout=10.0)
+def _limpar_backups_pre_update(pasta: Path = None) -> None:
+    alvo = pasta or PRE_UPDATE_BACKUP_DIR
+    if not alvo.is_dir():
+        return
+    arquivos = sorted(alvo.glob("radiologia_pre_update_*.db"), key=lambda p: p.stat().st_mtime)
+    for velho in arquivos[:-MAX_BACKUPS_PRE_UPDATE]:
+        try:
+            velho.unlink()
+        except OSError:
+            pass
+        sha_f = velho.with_suffix(".db.sha256")
+        if sha_f.exists():
+            try:
+                sha_f.unlink()
+            except OSError:
+                pass
+
+
+def verificar_integridade_sqlite(caminho_db: Path) -> bool:
+    """Verifica se um arquivo SQLite abre e passa no PRAGMA quick_check."""
+    if not caminho_db.is_file() or caminho_db.stat().st_size == 0:
+        return False
+    conn = None
     try:
-        sql_path = str(destino).replace("'", "''")
+        conn = sqlite3.connect(str(caminho_db), timeout=5.0)
+        row = conn.execute("PRAGMA quick_check").fetchone()
+        return bool(row and str(row[0]).lower() == "ok")
+    except Exception:
+        return False
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+
+def criar_backup_pre_update(
+    versao_atual: str = "",
+    versao_nova: str = "",
+    db_path: Path = None,
+    pasta_destino: Path = None,
+) -> Path:
+    """Cria backup íntegro via VACUUM INTO na pasta dedicada data/backups/pre-update/ + .sha256."""
+    origem = db_path or DB_PATH
+    if not origem.is_file():
+        return None
+    destino_dir = pasta_destino or PRE_UPDATE_BACKUP_DIR
+    destino_dir.mkdir(parents=True, exist_ok=True)
+    ts = datetime.datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+    v_de = re.sub(r"[^a-zA-Z0-9._-]", "", str(versao_atual or "atual"))
+    v_para = re.sub(r"[^a-zA-Z0-9._-]", "", str(versao_nova or "nova"))
+    nome = f"radiologia_pre_update_{v_de}_para_{v_para}_{ts}.db"
+    destino = destino_dir / nome
+    tmp = destino_dir / (nome + ".tmp")
+    if tmp.exists():
+        tmp.unlink()
+
+    conn = sqlite3.connect(str(origem), timeout=10.0)
+    try:
+        sql_path = str(tmp).replace("'", "''")
         conn.execute(f"VACUUM INTO '{sql_path}'")
     finally:
         conn.close()
-    return destino.name
+
+    os.replace(str(tmp), str(destino))
+    sha = hashlib.sha256(destino.read_bytes()).hexdigest()
+    destino.with_suffix(".db.sha256").write_text(f"{sha}  {nome}\n", encoding="utf-8")
+    _limpar_backups_pre_update(destino_dir)
+    return destino
+
+
+def listar_backups_pre_update(pasta_destino: Path = None) -> list:
+    """Lista os backups salvos em data/backups/pre-update/ do mais recente para o mais antigo."""
+    alvo = pasta_destino or PRE_UPDATE_BACKUP_DIR
+    if not alvo.is_dir():
+        return []
+    itens = []
+    for p in sorted(alvo.glob("radiologia_pre_update_*.db"), key=lambda x: x.stat().st_mtime, reverse=True):
+        st = p.stat()
+        sha_file = p.with_suffix(".db.sha256")
+        itens.append({
+            "arquivo": p.name,
+            "caminho": str(p),
+            "data": datetime.datetime.fromtimestamp(st.st_mtime).strftime("%d/%m/%Y %H:%M:%S"),
+            "tamanho_kb": round(st.st_size / 1024, 1),
+            "tem_sha256": sha_file.is_file(),
+        })
+    return itens
+
+
+def restaurar_backup_banco(
+    nome_arquivo: str = "",
+    db_path: Path = None,
+    pasta_backups: Path = None,
+) -> dict:
+    """
+    Restaura um backup íntegro da pasta data/backups/pre-update/ para data/radiologia.db.
+    Valida SHA-256 (se presente) e PRAGMA quick_check antes de substituir o banco ativo.
+    """
+    alvo_db = (db_path or DB_PATH).resolve()
+    pasta = (pasta_backups or PRE_UPDATE_BACKUP_DIR).resolve()
+    if not pasta.is_dir():
+        return {"ok": False, "erro": "Pasta de backups pré-atualização não encontrada."}
+
+    if nome_arquivo:
+        nome_limpo = Path(nome_arquivo).name
+        origem = (pasta / nome_limpo).resolve()
+        if not str(origem).startswith(str(pasta)) or not origem.is_file():
+            return {"ok": False, "erro": f"Backup '{nome_limpo}' não encontrado em backups/pre-update."}
+    else:
+        lista = sorted(pasta.glob("radiologia_pre_update_*.db"), key=lambda x: x.stat().st_mtime, reverse=True)
+        if not lista:
+            return {"ok": False, "erro": "Nenhum backup pré-atualização disponível para restaurar."}
+        origem = lista[0]
+
+    # 1. Valida SHA-256 do backup (se houver arquivo .sha256)
+    sha_file = origem.with_suffix(".db.sha256")
+    if sha_file.is_file():
+        ok_sha, _ = verificar_sha256_bytes(origem.read_bytes(), sha_file.read_text(encoding="utf-8", errors="ignore"))
+        if not ok_sha:
+            return {"ok": False, "erro": f"Backup '{origem.name}' falhou na verificação SHA-256 e não pode ser restaurado."}
+
+    # 2. Valida integridade SQLite do backup
+    if not verificar_integridade_sqlite(origem):
+        return {"ok": False, "erro": f"Backup '{origem.name}' não passou na verificação de integridade SQLite."}
+
+    # 3. Salva cópia de segurança do banco atual antes de sobrescrever
+    bkp_seguranca = ""
+    if alvo_db.is_file():
+        ts = datetime.datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+        copia_seg = pasta / f"antes_restaurar_{ts}.db"
+        try:
+            copia_seg.write_bytes(alvo_db.read_bytes())
+            bkp_seguranca = copia_seg.name
+        except OSError:
+            pass
+
+    # 4. Substituição atômica + remoção de arquivos WAL/SHM antigos
+    alvo_db.parent.mkdir(parents=True, exist_ok=True)
+    tmp_db = alvo_db.with_suffix(".db.restore_tmp")
+    tmp_db.write_bytes(origem.read_bytes())
+    for sufixo in ("-wal", "-shm"):
+        aux = Path(str(alvo_db) + sufixo)
+        if aux.exists():
+            try:
+                aux.unlink()
+            except OSError:
+                pass
+    os.replace(str(tmp_db), str(alvo_db))
+
+    if not verificar_integridade_sqlite(alvo_db):
+        return {"ok": False, "erro": "Falha ao validar banco após restauração."}
+
+    return {
+        "ok": True,
+        "arquivo_restaurado": origem.name,
+        "copia_seguranca": bkp_seguranca,
+        "mensagem": f"Banco restaurado com sucesso a partir de '{origem.name}'.",
+    }
 
 
 def aplicar_pacote_zip(
@@ -297,13 +446,17 @@ def aplicar_atualizacao(versao_atual: str = None, criar_backup_fn=None) -> dict:
     except Exception as e:
         return {"ok": False, "erro": f"Falha ao baixar atualização do GitHub: {e}"}
 
-    # 3. Backup preventivo do SQLite antes de tocar em qualquer arquivo
+    # 3. Backup preventivo obrigatório do SQLite na pasta dedicada data/backups/pre-update/
     backup_nome = ""
-    if criar_backup_fn is not None:
+    bkp_pre = criar_backup_pre_update(
+        versao_atual=info["versao_atual"],
+        versao_nova=info["versao_remota"],
+    )
+    if bkp_pre is not None:
+        backup_nome = f"pre-update/{bkp_pre.name}"
+    elif criar_backup_fn is not None:
         bkp = criar_backup_fn()
         backup_nome = bkp.name if isinstance(bkp, Path) else str(bkp or "")
-    else:
-        backup_nome = _backup_banco_standalone()
 
     # 4. Validação SHA-256 + aplicação delta atômica
     res_zip = aplicar_pacote_zip(zip_bytes, base_dir=BASE_DIR, sha256_esperado=sha_esperado)
@@ -330,6 +483,20 @@ def aplicar_atualizacao(versao_atual: str = None, criar_backup_fn=None) -> dict:
 
 
 def main():
+    if "--restaurar" in sys.argv:
+        print("=" * 60)
+        print("  Restauração de Backup Pré-Atualização — Mini-RIS")
+        print("=" * 60)
+        idx = sys.argv.index("--restaurar")
+        alvo = sys.argv[idx + 1] if idx + 1 < len(sys.argv) and not sys.argv[idx + 1].startswith("-") else ""
+        res = restaurar_backup_banco(alvo)
+        if not res.get("ok"):
+            print(f"  [ERRO] {res.get('erro')}")
+            sys.exit(1)
+        print(f"  [OK] {res.get('mensagem')}")
+        print("=" * 60)
+        return
+
     print("=" * 60)
     print("  Atualizador SHA-256 — Registro de Radiologia (Mini-RIS)")
     print("=" * 60)

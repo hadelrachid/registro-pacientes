@@ -46,7 +46,7 @@ Mantivemos a arquitetura intencionalmente enxuta para facilitar a manutenção e
 
 ---
 
-## O que o sistema já faz (`v1.4.0`)
+## O que o sistema já faz (`v1.4.1`)
 
 ### 1. Identidade Visual Configurável (White-Label para qualquer Unidade)
 * **Título, Subtítulo e Logotipo personalizáveis** diretamente em **🔐 Admin → 🗄️ Arquivo & Limpeza** (sem editar código).
@@ -77,7 +77,7 @@ Mantivemos a arquitetura intencionalmente enxuta para facilitar a manutenção e
 * **Rendimento Diário por Técnico:** produtividade dia a dia totalizada até o fechamento do mês.
 * **Área de Estudo & Contabilidade (Admin):** recarregue arquivos `.xlsx` ou `.zip` antigos para análise sem tocar no banco ativo, com matriz **`Técnico × Tipo de Exame`**.
 * **Exportação Excel (`.xlsx`) formatada para impressão A4** + **Pacote Anual (`.zip`)** com 1 planilha por mês + consolidado anual.
-* **Painel Admin (`🔐 Admin`):** protegido por senha (`PBKDF2-HMAC-SHA256`), com gestão de cadastros, configuração do Mini-RIS, fechamento anual, limpeza de emergência do mês e **atualização automática verificada por `SHA-256` (`v1.4.0`)** via GitHub Releases — baixando o pacote enxuto oficial (`registro-pacientes-v*.zip` + `.sha256` + `manifest.json`), aplicando atualização delta atômica e preservando `data/` e `python/`.
+* **Painel Admin (`🔐 Admin`):** protegido por senha (`PBKDF2-HMAC-SHA256`), com gestão de cadastros, configuração do Mini-RIS, fechamento anual, limpeza de emergência do mês, **atualização automática verificada por `SHA-256`** via GitHub Releases (`registro-pacientes-v*.zip` + `.sha256` + `manifest.json`, atualização delta atômica) e **backup dedicado pré-atualização em `data/backups/pre-update/`** com **restauração automática em caso de falha** e botão de restauração no Admin (`v1.4.1`).
 
 ### 5. Segurança & Proteção de Dados Sensíveis de Pacientes (Login de Plantão)
 Para proteger os **dados sensíveis de saúde dos pacientes** (nome completo, FAA, data de nascimento, exames solicitados e histórico clínico) em estações compartilhadas de pronto-socorro ou rede local, o sistema conta com controle de acesso projetado especificamente para a rotina de uma **UPA 24 horas**:

@@ -37,7 +37,14 @@ BASE_DIR = Path(__file__).resolve().parent
 if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
 
-from atualizar import aplicar_atualizacao, verificar_atualizacao
+from atualizar import (
+    aplicar_atualizacao,
+    criar_backup_pre_update,
+    listar_backups_pre_update,
+    restaurar_backup_banco,
+    verificar_atualizacao,
+    verificar_integridade_sqlite,
+)
 from dicom_mwl import (
     CONFIG_MWL_PADRAO,
     MiniRisService,
@@ -55,7 +62,7 @@ LOGO_CUSTOM_PATH = DATA_DIR / "logo_custom.png"
 LOGO_PADRAO_PATH = BASE_DIR / "img" / "logo.png"
 EXCEL_ORIGEM = DATA_DIR / "REGISTRO DE PACIENTES.xlsx"
 
-APP_VERSION = "v1.4.0"
+APP_VERSION = "v1.4.1"
 IDENTIDADE_PADRAO = {
     "titulo": "UPA 24 H - Eugênio de Melo",
     "subtitulo": "Prefeitura de São José dos Campos/SP",
@@ -375,8 +382,25 @@ def abrir_conexao() -> sqlite3.Connection:
 
 
 def inicializar_banco() -> dict:
-    """Cria tabelas, importa Excel original na 1ª execução e garante backup diário."""
+    """Cria tabelas, recupera automaticamente de backup pre-update se corrompido e garante backup diário."""
     with DB_LOCK:
+        recuperado_de = None
+        if DB_PATH.is_file() and not verificar_integridade_sqlite(DB_PATH):
+            ts_cor = datetime.datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+            try:
+                DB_PATH.replace(DATA_DIR / f"radiologia_corrompido_{ts_cor}.db")
+            except OSError:
+                pass
+            res_rec = restaurar_backup_banco(
+                "",
+                db_path=DB_PATH,
+                pasta_backups=BACKUP_DIR / "pre-update",
+            )
+            if res_rec.get("ok"):
+                recuperado_de = res_rec.get("arquivo_restaurado")
+                sys.stderr.write(f"[RECUPERAÇÃO AUTOMÁTICA] Banco restaurado a partir de pre-update/{recuperado_de}\n")
+                sys.stderr.flush()
+
         conn = abrir_conexao()
         try:
             conn.executescript(
@@ -1293,6 +1317,17 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
                 self._enviar_json(res, HTTPStatus.OK if res.get("ok") else HTTPStatus.BAD_GATEWAY)
                 return
 
+            if rota == "/api/admin/backups/pre-update":
+                if not self._exigir_admin():
+                    return
+                lista = listar_backups_pre_update(BACKUP_DIR / "pre-update")
+                self._enviar_json({
+                    "ok": True,
+                    "pasta": "data/backups/pre-update",
+                    "backups": lista,
+                })
+                return
+
             if rota == "/api/admin/status":
                 with DB_LOCK:
                     conn = abrir_conexao()
@@ -1735,8 +1770,36 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
             if rota == "/api/admin/atualizar":
                 if not self._exigir_admin():
                     return
-                res = aplicar_atualizacao(APP_VERSION, criar_backup_fn=lambda: criar_backup(manual=True))
+                res = aplicar_atualizacao(
+                    APP_VERSION,
+                    criar_backup_fn=lambda: criar_backup_pre_update(
+                        versao_atual=APP_VERSION,
+                        versao_nova="update",
+                        db_path=DB_PATH,
+                        pasta_destino=BACKUP_DIR / "pre-update",
+                    ),
+                )
                 self._enviar_json(res, HTTPStatus.OK if res.get("ok") else HTTPStatus.BAD_GATEWAY)
+                return
+
+            if rota == "/api/admin/backups/restaurar":
+                if not self._exigir_admin():
+                    return
+                body = self._ler_json()
+                nome_arq = str(body.get("arquivo", "")).strip()
+                with DB_LOCK:
+                    res = restaurar_backup_banco(
+                        nome_arq,
+                        db_path=DB_PATH,
+                        pasta_backups=BACKUP_DIR / "pre-update",
+                    )
+                    if res.get("ok"):
+                        registrar_evento_auditoria(
+                            "BACKUP_RESTAURADO",
+                            operador="ADMIN",
+                            detalhes=f"Restaurado de pre-update/{res.get('arquivo_restaurado')}",
+                        )
+                self._enviar_json(res, HTTPStatus.OK if res.get("ok") else HTTPStatus.BAD_REQUEST)
                 return
 
             if rota == "/api/admin/limpar-mes":
