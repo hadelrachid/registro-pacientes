@@ -805,7 +805,94 @@ function preencherFiltros() {
   preencher(filtroClinica, clinicas);
 }
 
+/* ===== POPOVER RETRÁTIL DE EXAMES NA CONSULTA ===== */
+let popoverExamesEl = null;
+let popoverExamesBtnAtivo = null;
+
+function garantirPopoverExames() {
+  if (popoverExamesEl) return popoverExamesEl;
+  popoverExamesEl = document.createElement('div');
+  popoverExamesEl.className = 'exames-popover-flutuante';
+  popoverExamesEl.setAttribute('role', 'dialog');
+  popoverExamesEl.setAttribute('aria-label', 'Exames do paciente');
+  document.body.appendChild(popoverExamesEl);
+  popoverExamesEl.addEventListener('click', (e) => {
+    if (e.target.closest('.exames-popover-fechar')) fecharPopoverExames();
+  });
+  return popoverExamesEl;
+}
+
+function fecharPopoverExames() {
+  if (popoverExamesEl) popoverExamesEl.classList.remove('aberto');
+  if (popoverExamesBtnAtivo) {
+    popoverExamesBtnAtivo.setAttribute('aria-expanded', 'false');
+    popoverExamesBtnAtivo = null;
+  }
+}
+
+function abrirPopoverExames(btn, examesStr, nomePaciente) {
+  if (popoverExamesBtnAtivo === btn) {
+    fecharPopoverExames();
+    return;
+  }
+  fecharPopoverExames();
+  const pop = garantirPopoverExames();
+  const lista = separarExames(examesStr);
+  pop.innerHTML = `
+    <div class="exames-popover-topo">
+      <strong>Exames (${lista.length})${nomePaciente ? ' · ' + escapeHtml(nomePaciente.slice(0, 22)) : ''}</strong>
+      <button type="button" class="exames-popover-fechar" title="Fechar">×</button>
+    </div>
+    <div class="exames-popover-lista">
+      ${lista.map(ex => `<span class="exame-chip-consulta">${escapeHtml(ex)}</span>`).join('')}
+    </div>
+  `;
+  pop.classList.add('aberto');
+  btn.setAttribute('aria-expanded', 'true');
+  popoverExamesBtnAtivo = btn;
+
+  const rect = btn.getBoundingClientRect();
+  const popRect = pop.getBoundingClientRect();
+  let top = rect.bottom + 6;
+  if (top + popRect.height > window.innerHeight - 12) {
+    top = Math.max(12, rect.top - popRect.height - 6);
+  }
+  let left = rect.left;
+  if (left + popRect.width > window.innerWidth - 12) {
+    left = Math.max(12, window.innerWidth - popRect.width - 12);
+  }
+  pop.style.top = `${top}px`;
+  pop.style.left = `${left}px`;
+}
+
+document.addEventListener('click', (e) => {
+  if (!popoverExamesEl || !popoverExamesEl.classList.contains('aberto')) return;
+  if (popoverExamesEl.contains(e.target) || e.target.closest('button[data-acao="ver-exames"]')) return;
+  fecharPopoverExames();
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') fecharPopoverExames();
+});
+window.addEventListener('scroll', fecharPopoverExames, true);
+window.addEventListener('resize', fecharPopoverExames);
+
+function renderExamesCelula(examesStr) {
+  const lista = separarExames(examesStr);
+  const completo = lista.join(', ');
+  if (lista.length <= 1) {
+    return `<span class="exame-unico" title="${escapeHtml(completo)}">${escapeHtml(lista[0] || '')}</span>`;
+  }
+  const extras = lista.length - 1;
+  return `
+    <div class="exames-celula-wrap">
+      <span class="exame-resumo" title="${escapeHtml(completo)}">${escapeHtml(lista[0])}</span>
+      <button type="button" class="btn-exames-mais" data-acao="ver-exames" aria-expanded="false" title="Ver todos os ${lista.length} exames: ${escapeHtml(completo)}">+${extras} ▾</button>
+    </div>
+  `;
+}
+
 function render() {
+  fecharPopoverExames();
   const termo = normalizar(busca.value);
   const mes = filtroMes.value;
   const tec = filtroTecnico.value;
@@ -843,7 +930,7 @@ function render() {
         <td>${editando ? `<input type="text" data-campo="faa" value="${escapeHtml(r.faa)}">` : escapeHtml(r.faa)}</td>
         <td>${editando ? montarSelectInline('medico', 'medico', r.medico) : escapeHtml(r.medico)}</td>
         <td>${editando ? montarSelectInline('clinica', 'clinica', r.clinica) : escapeHtml(r.clinica)}</td>
-        <td>${editando ? montarExamesInline(r.exames) : escapeHtml(r.exames)}</td>
+        <td>${editando ? montarExamesInline(r.exames) : renderExamesCelula(r.exames)}</td>
         <td>${editando ? `<input type="number" data-campo="incidencias" value="${escapeHtml(r.incidencias)}" min="1" step="1">` : escapeHtml(r.incidencias)}</td>
         <td>${editando ? `<input type="text" list="datalist-tecnicos" data-campo="tecnico" value="${escapeHtml(r.tecnico)}">` : escapeHtml(r.tecnico)}</td>
         <td>
@@ -874,7 +961,10 @@ corpo.addEventListener('click', async (e) => {
   const id = Number(tr.dataset.id);
   const acao = btn.dataset.acao;
 
-  if (acao === 'editar') {
+  if (acao === 'ver-exames') {
+    const reg = registros.find(r => r.id === id);
+    if (reg) abrirPopoverExames(btn, reg.exames, reg.nome);
+  } else if (acao === 'editar') {
     editandoId = id;
     render();
   } else if (acao === 'cancelar') {
