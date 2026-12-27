@@ -600,7 +600,8 @@ document.getElementById('btnVerificarUpdate')?.addEventListener('click', async (
     if (res.disponivel) {
       ultimaVersaoRemota = res.versao_remota;
       statusEl.className = 'update-status disponivel';
-      statusEl.textContent = `Nova versão disponível: ${res.versao_remota}!`;
+      const seloSha = res.sha256_disponivel ? ' · 🛡️ SHA-256' : '';
+      statusEl.textContent = `Nova versão disponível: ${res.versao_remota}${seloSha}!`;
       if (res.notas) {
         notasEl.textContent = res.notas;
         notasEl.style.display = 'block';
@@ -639,6 +640,7 @@ document.getElementById('btnAplicarUpdate')?.addEventListener('click', async () 
     const res = await api('/api/admin/atualizar', { method: 'POST', body: '{}' });
     statusEl.className = 'update-status disponivel';
     statusEl.textContent = res.mensagem + ' Feche o servidor e abra o atalho novamente.';
+    await carregarBackupsPreUpdate();
     mostrarMsg(res.mensagem, 'ok');
     alert(
       `✅ ${res.mensagem}\n\n` +

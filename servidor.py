@@ -1770,15 +1770,15 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
             if rota == "/api/admin/atualizar":
                 if not self._exigir_admin():
                     return
-                res = aplicar_atualizacao(
-                    APP_VERSION,
-                    criar_backup_fn=lambda: criar_backup_pre_update(
-                        versao_atual=APP_VERSION,
-                        versao_nova="update",
-                        db_path=DB_PATH,
-                        pasta_destino=BACKUP_DIR / "pre-update",
-                    ),
-                )
+                def _bkp_com_lock(v_de, v_para):
+                    with DB_LOCK:
+                        return criar_backup_pre_update(
+                            versao_atual=v_de,
+                            versao_nova=v_para,
+                            db_path=DB_PATH,
+                            pasta_destino=BACKUP_DIR / "pre-update",
+                        )
+                res = aplicar_atualizacao(APP_VERSION, criar_backup_fn=_bkp_com_lock)
                 self._enviar_json(res, HTTPStatus.OK if res.get("ok") else HTTPStatus.BAD_GATEWAY)
                 return
 

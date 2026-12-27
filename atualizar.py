@@ -448,15 +448,19 @@ def aplicar_atualizacao(versao_atual: str = None, criar_backup_fn=None) -> dict:
 
     # 3. Backup preventivo obrigatório do SQLite na pasta dedicada data/backups/pre-update/
     backup_nome = ""
-    bkp_pre = criar_backup_pre_update(
-        versao_atual=info["versao_atual"],
-        versao_nova=info["versao_remota"],
-    )
-    if bkp_pre is not None:
-        backup_nome = f"pre-update/{bkp_pre.name}"
-    elif criar_backup_fn is not None:
-        bkp = criar_backup_fn()
-        backup_nome = bkp.name if isinstance(bkp, Path) else str(bkp or "")
+    if criar_backup_fn is not None:
+        bkp = criar_backup_fn(info["versao_atual"], info["versao_remota"])
+        if isinstance(bkp, Path):
+            backup_nome = f"pre-update/{bkp.name}" if bkp.parent.name == "pre-update" else bkp.name
+        else:
+            backup_nome = str(bkp or "")
+    else:
+        bkp_pre = criar_backup_pre_update(
+            versao_atual=info["versao_atual"],
+            versao_nova=info["versao_remota"],
+        )
+        if bkp_pre is not None:
+            backup_nome = f"pre-update/{bkp_pre.name}"
 
     # 4. Validação SHA-256 + aplicação delta atômica
     res_zip = aplicar_pacote_zip(zip_bytes, base_dir=BASE_DIR, sha256_esperado=sha_esperado)
