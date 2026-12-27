@@ -29,6 +29,7 @@ ARQUIVOS_PRODUCAO = [
     "instalar.ps1",
     "atualizar.bat",
     "criar-atalho-area-de-trabalho.bat",
+    "instrucoes-instalacao.txt",
     "LEIA-ME.txt",
     "LICENSE",
     "css/style.css",

@@ -1,0 +1,53 @@
+==================================================================
+  INSTRUÇÕES DE INSTALAÇÃO — REGISTRO DE RADIOLOGIA (MINI-RIS)
+  Versão: v1.4.4  |  100% Portátil (Python Embeddable + SQLite)
+==================================================================
+
+1) PRIMEIRA VEZ (INSTALAÇÃO EM 1 CLIQUE — SEM PRECISAR DE PYTHON)
+------------------------------------------------------------------
+  * Dê duplo clique em:  instalar.bat
+    Ele faz tudo automaticamente:
+      - Baixa o Python 3.12 portátil dentro da subpasta "python\"
+      - Instala as bibliotecas DICOM (pydicom e pynetdicom)
+      - Permite definir o nome da sua UPA / Clínica
+      - Cria o atalho com ícone de olho na Área de Trabalho
+
+  * Dica: Se você clicar direto em "iniciar.bat" sem rodar
+    "instalar.bat" antes, o próprio "iniciar.bat" também detecta
+    que falta a pasta "python\" e executa a instalação automática!
+
+2) USO NO DIA A DIA
+------------------------------------------------------------------
+  * Clique no atalho criado na Área de Trabalho (ou em "iniciar.bat").
+  * O navegador abrirá automaticamente em:  http://127.0.0.1:8080
+  * Para acessar de outros PCs na rede local: use "iniciar-rede.bat".
+  * Mantenha a janela preta aberta enquanto estiver usando o sistema.
+    Para encerrar o expediente, basta fechar a janela.
+
+3) COMO LEVAR EM PENDRIVE (PARA PCs SEM INTERNET NA UPA)
+------------------------------------------------------------------
+  1. Em um computador COM internet, execute "instalar.bat" uma vez.
+  2. Confirme que foi criada a subpasta "python\" dentro desta pasta.
+  3. Copie a pasta inteira para o pendrive e leve para o PC da UPA.
+     Lá, basta abrir "iniciar.bat" (funciona 100% offline!).
+
+4) MINI-RIS (DICOM WORKLIST) E SIMULADOR DR/CR
+------------------------------------------------------------------
+  * Servidor DICOM MWL embarcado na porta 4006 (AE Title: UPAMWL).
+  * Perfis prontos para Vieworks VXvue (DR / DX) e Agfa CR 15-X (CR).
+  * Para testar sem equipamento físico: abra "Admin -> Mini-RIS" e
+    clique em "Abrir Simulador DR/CR" (ou rode "abrir-simulador-dr-cr.bat").
+  * Se aparecer "pydicom indisponível", significa que a pasta "python\"
+    ainda não foi instalada — basta executar "instalar.bat".
+
+5) ADMIN, PROTEÇÃO DE DADOS E BACKUPS
+------------------------------------------------------------------
+  * Senha inicial padrão do Admin:  1234  (altere no primeiro acesso!).
+  * Login de Plantão (opcional): ative em "Admin -> Plantão" (sessões
+    de 6h, 8h, 12h ou 24h para Técnicos e Recepção; CR/DR continuam
+    livres via DICOM Worklist).
+  * Banco principal : data\radiologia.db (SQLite em modo WAL)
+  * Backups diários : data\backups\radiologia_AAAA-MM-DD.db (30 dias)
+  * Backups pré-atualização: data\backups\pre-update\ (com SHA-256
+    e restauração automática ou com 1 clique em "Admin -> Arquivo").
+==================================================================
