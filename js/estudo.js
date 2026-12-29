@@ -692,27 +692,16 @@ function renderStatusMwl(mwl) {
 
   const dr = cfg.perfil_dr || {};
   const cr = cfg.perfil_cr || {};
-  document.getElementById('drCallingAet').value = dr.calling_aet || 'VXVUE';
-  document.getElementById('drStationAet').value = dr.station_aet || 'VXVUE';
-  document.getElementById('drStationName').value = dr.station_name || 'DR_VXVUE';
-  document.getElementById('drIpPermitido').value = dr.ip_permitido || '';
-
-  document.getElementById('crCallingAet').value = cr.calling_aet || 'AGFA_CR15';
-  document.getElementById('crStationAet').value = cr.station_aet || 'AGFA_CR15';
-  document.getElementById('crStationName').value = cr.station_name || 'CR_AGFA15X';
-  document.getElementById('crIpPermitido').value = cr.ip_permitido || '';
-
   const ipReal = mwl.ip_local || '127.0.0.1';
   const ipGuia = cfg.host === '0.0.0.0' ? ipReal : '127.0.0.1';
   const elIpReal = document.getElementById('guiaIpReal');
   if (elIpReal) elIpReal.textContent = ipReal;
-  ['guiaIpVx', 'guiaIpAgfa'].forEach(id => { const el = document.getElementById(id); if (el) el.textContent = ipGuia; });
-  ['guiaPortaVx', 'guiaPortaAgfa'].forEach(id => { const el = document.getElementById(id); if (el) el.textContent = cfg.porta || 4006; });
-  ['guiaAetVx', 'guiaAetAgfa'].forEach(id => { const el = document.getElementById(id); if (el) el.textContent = cfg.ae_title || 'UPAMWL'; });
-  const elStVx = document.getElementById('guiaStationVx');
-  if (elStVx) elStVx.textContent = dr.station_aet || 'VXVUE';
-  const elStAgfa = document.getElementById('guiaStationAgfa');
-  if (elStAgfa) elStAgfa.textContent = cr.station_aet || 'AGFA_CR15';
+  const elIpVx = document.getElementById('guiaIpVx');
+  if (elIpVx) elIpVx.textContent = ipGuia;
+  const elPortaVx = document.getElementById('guiaPortaVx');
+  if (elPortaVx) elPortaVx.textContent = cfg.porta || 4006;
+  const elAetVx = document.getElementById('guiaAetVx');
+  if (elAetVx) elAetVx.textContent = cfg.ae_title || 'UPAMWL';
 
   const ulEv = document.getElementById('mwlEventosLista');
   if (ulEv) {
@@ -813,10 +802,142 @@ document.getElementById('btnDiagnosticarMwl')?.addEventListener('click', async (
   }
 });
 
+let equipamentosDicomCache = [];
+
+function renderEquipamentosDicom(lista) {
+  equipamentosDicomCache = Array.isArray(lista) ? lista : [];
+  const ul = document.getElementById('listaEquipamentosDicom');
+  if (!ul) return;
+  if (!equipamentosDicomCache.length) {
+    ul.innerHTML = '<li class="cadastro-item inativo"><span>Nenhum equipamento DICOM cadastrado.</span></li>';
+    return;
+  }
+  ul.innerHTML = equipamentosDicomCache.map(eq => {
+    const detalhes = [
+      `AE: ${eq.calling_aet}`,
+      eq.station_name ? `Estação: ${eq.station_name}` : '',
+      eq.ip_permitido ? `IP: ${eq.ip_permitido}` : 'Qualquer IP',
+      eq.codificacao && eq.codificacao !== 'HERDAR' ? `Cod: ${eq.codificacao}` : '',
+      eq.sps_modo && eq.sps_modo !== 'HERDAR' ? `SPS: ${eq.sps_modo}` : ''
+    ].filter(Boolean).join(' · ');
+    return `
+      <li class="cadastro-item ${eq.ativo ? '' : 'inativo'}" data-eq-id="${eq.id}">
+        <span>
+          <strong>${escapeHtml(eq.nome)}</strong>
+          <span class="op-perfil-badge">${escapeHtml(eq.modalidade)}</span>
+          <div style="font-size:11px;opacity:.78;margin-top:2px;">${escapeHtml(detalhes)}</div>
+        </span>
+        <div class="cadastro-acoes">
+          ${eq.ip_permitido ? `<button type="button" data-eq-acao="testar" title="Testar conexão com este equipamento">🩺</button>` : ''}
+          <button type="button" data-eq-acao="editar" title="Editar equipamento">✏️</button>
+          <button type="button" data-eq-acao="toggle">${eq.ativo ? 'Desativar' : 'Reativar'}</button>
+          <button type="button" data-eq-acao="excluir" class="btn-cad-excluir" title="Excluir equipamento">🗑️</button>
+        </div>
+      </li>
+    `;
+  }).join('');
+}
+
+function limparFormEquipamento() {
+  const f = document.getElementById('formEquipamentoDicom');
+  if (f) f.reset();
+  const hid = document.getElementById('eqEditId');
+  if (hid) hid.value = '';
+  const btn = document.getElementById('btnSalvarEquipamento');
+  if (btn) btn.textContent = '＋ Adicionar Equipamento';
+  const btnCanc = document.getElementById('btnCancelarEditEq');
+  if (btnCanc) btnCanc.style.display = 'none';
+}
+
+document.getElementById('btnCancelarEditEq')?.addEventListener('click', limparFormEquipamento);
+
+document.getElementById('formEquipamentoDicom')?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (!adminAutenticado) return;
+  const editId = document.getElementById('eqEditId')?.value || '';
+  const payload = {
+    nome: document.getElementById('eqNome').value.trim(),
+    fabricante: document.getElementById('eqFabricante').value.trim(),
+    modalidade: document.getElementById('eqModalidade').value,
+    calling_aet: document.getElementById('eqCallingAet').value.trim().toUpperCase(),
+    station_aet: document.getElementById('eqStationAet').value.trim().toUpperCase(),
+    station_name: document.getElementById('eqStationName').value.trim(),
+    ip_permitido: document.getElementById('eqIpPermitido').value.trim(),
+    codificacao: document.getElementById('eqCodificacao').value,
+    sps_modo: document.getElementById('eqSpsModo').value
+  };
+  try {
+    const res = editId
+      ? await api('/api/admin/mwl/equipamentos/' + editId, { method: 'PUT', body: JSON.stringify(payload) })
+      : await api('/api/admin/mwl/equipamentos', { method: 'POST', body: JSON.stringify(payload) });
+    renderEquipamentosDicom(res.equipamentos || []);
+    limparFormEquipamento();
+    mostrarMsg(editId ? 'Equipamento DICOM atualizado!' : 'Novo equipamento DICOM cadastrado!', 'ok');
+  } catch (err) {
+    mostrarMsg('Erro ao salvar equipamento: ' + err.message, 'erro');
+  }
+});
+
+document.getElementById('listaEquipamentosDicom')?.addEventListener('click', async (e) => {
+  const btn = e.target.closest('button[data-eq-acao]');
+  if (!btn || !adminAutenticado) return;
+  const li = btn.closest('li[data-eq-id]');
+  if (!li) return;
+  const id = Number(li.dataset.eqId);
+  const eq = equipamentosDicomCache.find(x => x.id === id);
+  if (!eq) return;
+  const acao = btn.dataset.eqAcao;
+
+  if (acao === 'editar') {
+    document.getElementById('eqEditId').value = String(eq.id);
+    document.getElementById('eqNome').value = eq.nome || '';
+    document.getElementById('eqFabricante').value = eq.fabricante || '';
+    document.getElementById('eqModalidade').value = eq.modalidade || 'DX';
+    document.getElementById('eqCallingAet').value = eq.calling_aet || '';
+    document.getElementById('eqStationAet').value = eq.station_aet || '';
+    document.getElementById('eqStationName').value = eq.station_name || '';
+    document.getElementById('eqIpPermitido').value = eq.ip_permitido || '';
+    document.getElementById('eqCodificacao').value = eq.codificacao || 'HERDAR';
+    document.getElementById('eqSpsModo').value = eq.sps_modo || 'HERDAR';
+    document.getElementById('btnSalvarEquipamento').textContent = '💾 Salvar Alterações';
+    document.getElementById('btnCancelarEditEq').style.display = 'inline-block';
+    document.getElementById('eqNome').focus();
+  } else if (acao === 'testar') {
+    const elHost = document.getElementById('diagHostAlvo');
+    const elPorta = document.getElementById('diagPortaAlvo');
+    const elAe = document.getElementById('diagAeAlvo');
+    if (elHost) elHost.value = eq.ip_permitido || '';
+    if (elPorta) elPorta.value = '104';
+    if (elAe) elAe.value = eq.station_aet || eq.calling_aet || '';
+    document.getElementById('btnDiagnosticarMwl')?.click();
+  } else if (acao === 'toggle') {
+    try {
+      const res = await api('/api/admin/mwl/equipamentos/' + id, {
+        method: 'PUT',
+        body: JSON.stringify({ ativo: !eq.ativo })
+      });
+      renderEquipamentosDicom(res.equipamentos || []);
+      mostrarMsg(eq.ativo ? `Equipamento "${eq.nome}" desativado.` : `Equipamento "${eq.nome}" reativado.`, 'ok');
+    } catch (err) {
+      mostrarMsg(err.message, 'erro');
+    }
+  } else if (acao === 'excluir') {
+    if (!confirm(`Excluir o equipamento DICOM "${eq.nome}" (${eq.calling_aet})?`)) return;
+    try {
+      const res = await api('/api/admin/mwl/equipamentos/' + id, { method: 'DELETE' });
+      renderEquipamentosDicom(res.equipamentos || []);
+      mostrarMsg(`Equipamento "${eq.nome}" excluído.`, 'ok');
+    } catch (err) {
+      mostrarMsg(err.message, 'erro');
+    }
+  }
+});
+
 async function carregarConfigMwl() {
   try {
     const res = await api('/api/admin/mwl/config');
     renderStatusMwl(res.mwl);
+    if (res.equipamentos) renderEquipamentosDicom(res.equipamentos);
   } catch (err) {
     mostrarMsg('Erro ao carregar configuração Mini-RIS: ' + err.message, 'erro');
   }
@@ -833,23 +954,7 @@ document.getElementById('formMwlConfig')?.addEventListener('submit', async (e) =
     apenas_pendentes: document.getElementById('mwlApenasPendentes').value === '1',
     sps_por_exame: document.getElementById('mwlSpsPorExame').value === '1',
     remover_acentos: document.getElementById('mwlRemoverAcentos').value === '1',
-    modo_restrito: document.getElementById('mwlModoRestrito')?.value === '1',
-    perfil_dr: {
-      ativo: true,
-      modalidade: 'DX',
-      calling_aet: document.getElementById('drCallingAet').value.trim().toUpperCase(),
-      station_aet: document.getElementById('drStationAet').value.trim().toUpperCase(),
-      station_name: document.getElementById('drStationName').value.trim(),
-      ip_permitido: document.getElementById('drIpPermitido').value.trim()
-    },
-    perfil_cr: {
-      ativo: true,
-      modalidade: 'CR',
-      calling_aet: document.getElementById('crCallingAet').value.trim().toUpperCase(),
-      station_aet: document.getElementById('crStationAet').value.trim().toUpperCase(),
-      station_name: document.getElementById('crStationName').value.trim(),
-      ip_permitido: document.getElementById('crIpPermitido').value.trim()
-    }
+    modo_restrito: document.getElementById('mwlModoRestrito')?.value === '1'
   };
   try {
     const res = await api('/api/admin/mwl/config', {
@@ -857,7 +962,8 @@ document.getElementById('formMwlConfig')?.addEventListener('submit', async (e) =
       body: JSON.stringify(payload)
     });
     renderStatusMwl(res.mwl);
-    mostrarMsg('Configuração e perfis CR/DR do Mini-RIS salvos e aplicados!', 'ok');
+    if (res.equipamentos) renderEquipamentosDicom(res.equipamentos);
+    mostrarMsg('Configuração do servidor Mini-RIS salva e aplicada!', 'ok');
   } catch (err) {
     mostrarMsg('Erro ao salvar Mini-RIS: ' + err.message, 'erro');
   }

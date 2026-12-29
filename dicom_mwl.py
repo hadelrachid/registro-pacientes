@@ -264,12 +264,16 @@ def mesclar_config_mwl(config_salva: dict) -> dict:
     return base
 
 
-class MiniRisService:
-    """Gerencia a thread do servidor DICOM MWL SCP em paralelo com o servidor HTTP."""
+MODALIDADES_VALIDAS = ("DX", "CR", "DR", "CT", "MR", "US", "MG", "RF", "OT")
 
-    def __init__(self, buscar_registros_fn, buscar_codigos_fn=None):
+
+class MiniRisService:
+    """Servidor DICOM Modality Worklist (MWL SCP) genérico e agnóstico a fabricante."""
+
+    def __init__(self, buscar_registros_fn, buscar_codigos_fn=None, buscar_equipamentos_fn=None):
         self._buscar_registros_fn = buscar_registros_fn
         self._buscar_codigos_fn = buscar_codigos_fn
+        self._buscar_equipamentos_fn = buscar_equipamentos_fn
         self._lock = threading.RLock()
         self._server = None
         self._config = mesclar_config_mwl({})
@@ -278,7 +282,35 @@ class MiniRisService:
         self._total_consultas = 0
         self._total_echos = 0
         self._ultima_consulta = None
-        self._log_eventos = collections.deque(maxlen=20)
+        self._log_eventos = collections.deque(maxlen=25)
+
+    def _obter_equipamentos(self, cfg: dict) -> list:
+        """Retorna lista de equipamentos DICOM ativos (via callback do banco ou fallback legado)."""
+        if callable(self._buscar_equipamentos_fn):
+            try:
+                lista = self._buscar_equipamentos_fn(incluir_inativos=False)
+                if isinstance(lista, list) and len(lista) > 0:
+                    return lista
+            except Exception:
+                pass
+        # Fallback retrocompatível para perfis legados (perfil_cr / perfil_dr)
+        fallback = []
+        for chave, nome_def in (("perfil_cr", "perfil_cr"), ("perfil_dr", "perfil_dr")):
+            p = cfg.get(chave) or {}
+            if p.get("ativo", True):
+                fallback.append({
+                    "id": chave,
+                    "nome": nome_def,
+                    "modalidade": str(p.get("modalidade") or "DX").upper(),
+                    "calling_aet": str(p.get("calling_aet") or "").strip().upper(),
+                    "station_aet": str(p.get("station_aet") or "").strip().upper(),
+                    "station_name": str(p.get("station_name") or "").strip(),
+                    "ip_permitido": str(p.get("ip_permitido") or "").strip(),
+                    "codificacao": "HERDAR",
+                    "sps_modo": "HERDAR",
+                    "ativo": True,
+                })
+        return fallback
 
     def _registrar_evento(self, tipo: str, calling_aet: str, ip: str, detalhe: str):
         with self._lock:
@@ -292,7 +324,7 @@ class MiniRisService:
 
     def _identificar_perfil(self, cfg: dict, calling_aet: str, ip: str, q_station_aet: str, q_mod: str) -> tuple:
         """
-        Identifica se a consulta pertence ao perfil CR (Agfa) ou DR (VXvue).
+        Identifica qual equipamento DICOM cadastrado está consultando o Mini-RIS.
         - Em modo_restrito=True: exige Calling AE Title autorizado E (se configurado) IP autorizado.
           NUNCA autoriza usando ScheduledStationAETitle informado na query.
         - Em modo_restrito=False: aceita Calling AE, IP ou fallback por modalidade explícita.
@@ -300,30 +332,30 @@ class MiniRisService:
         c_aet = str(calling_aet or "").strip().upper()
         q_m = str(q_mod or "").strip().upper()
         restrito = bool(cfg.get("modo_restrito", False))
+        equipamentos = self._obter_equipamentos(cfg)
 
-        for chave in ("perfil_cr", "perfil_dr"):
-            p = cfg.get(chave) or {}
-            if not p.get("ativo", True):
+        for eq in equipamentos:
+            if not eq.get("ativo", True):
                 continue
-            p_ip = str(p.get("ip_permitido") or "").strip()
-            p_caet = str(p.get("calling_aet") or "").strip().upper()
+            p_ip = str(eq.get("ip_permitido") or "").strip()
+            p_caet = str(eq.get("calling_aet") or "").strip().upper()
+            label = str(eq.get("nome") or eq.get("calling_aet") or "equipamento")
 
             if restrito:
                 if p_caet and c_aet == p_caet:
                     if not p_ip or (ip and ip == p_ip):
-                        return chave, p
+                        return label, eq
             else:
                 if p_caet and c_aet == p_caet and (not p_ip or not ip or ip == p_ip):
-                    return chave, p
+                    return label, eq
                 if p_ip and ip == p_ip:
-                    return chave, p
+                    return label, eq
 
         # Fallback por modalidade explícita apenas fora do modo restrito
-        if not restrito and q_m in ("CR", "DX", "DR"):
-            for chave in ("perfil_cr", "perfil_dr"):
-                p = cfg.get(chave) or {}
-                if p.get("ativo", True) and str(p.get("modalidade") or "").upper() == q_m:
-                    return chave, p
+        if not restrito and q_m in MODALIDADES_VALIDAS:
+            for eq in equipamentos:
+                if eq.get("ativo", True) and str(eq.get("modalidade") or "").upper() == q_m:
+                    return str(eq.get("nome") or eq.get("calling_aet") or q_m), eq
 
         return None, None
 
@@ -355,18 +387,23 @@ class MiniRisService:
         q_name = str(getattr(ds_q, "PatientName", "") or "").strip()
         q_acc = str(getattr(ds_q, "AccessionNumber", "") or "").strip()
 
+        # Suporta 1 ou múltiplas entradas em ScheduledProcedureStepSequence na query
         q_mod = ""
         q_date = ""
         q_station_aet = ""
         q_station_name = ""
         if hasattr(ds_q, "ScheduledProcedureStepSequence") and ds_q.ScheduledProcedureStepSequence:
-            sps_q = ds_q.ScheduledProcedureStepSequence[0]
-            q_mod = str(getattr(sps_q, "Modality", "") or "").strip().upper()
-            q_date = str(getattr(sps_q, "ScheduledProcedureStepStartDate", "") or "").strip()
-            q_station_aet = str(getattr(sps_q, "ScheduledStationAETitle", "") or "").strip()
-            q_station_name = str(getattr(sps_q, "ScheduledStationName", "") or "").strip()
+            for sps_q in ds_q.ScheduledProcedureStepSequence:
+                if not q_mod:
+                    q_mod = str(getattr(sps_q, "Modality", "") or "").strip().upper()
+                if not q_date:
+                    q_date = str(getattr(sps_q, "ScheduledProcedureStepStartDate", "") or "").strip()
+                if not q_station_aet:
+                    q_station_aet = str(getattr(sps_q, "ScheduledStationAETitle", "") or "").strip()
+                if not q_station_name:
+                    q_station_name = str(getattr(sps_q, "ScheduledStationName", "") or "").strip()
 
-        # Identifica perfil independente CR / DR
+        # Identifica equipamento DICOM cadastrado (qualquer modalidade/fabricante)
         perfil_nome, perfil = self._identificar_perfil(cfg, calling_aet, ip, q_station_aet, q_mod)
 
         if not perfil and bool(cfg.get("modo_restrito", False)):
@@ -374,10 +411,11 @@ class MiniRisService:
                 "C-FIND",
                 calling_aet,
                 ip,
-                "BLOQUEADO (modo restrito: Calling AE/IP não autorizado nos perfis CR/DR)",
+                "BLOQUEADO (modo restrito: Calling AE/IP não autorizado nos equipamentos cadastrados)",
             )
             return
 
+        cfg_efetiva = dict(cfg)
         if perfil:
             p_ip = str(perfil.get("ip_permitido") or "").strip()
             if p_ip and ip and ip != p_ip:
@@ -401,18 +439,31 @@ class MiniRisService:
                 self._registrar_evento("C-FIND", calling_aet, ip, f"StationName={q_station_name} != {p_sname}")
                 return
             station_name_resp = p_sname
+
+            # Overrides individuais por equipamento (codificação e SPS)
+            cod_eq = str(perfil.get("codificacao") or "HERDAR").upper()
+            if cod_eq == "ASCII":
+                cfg_efetiva["remover_acentos"] = True
+            elif cod_eq == "ISO_IR_100":
+                cfg_efetiva["remover_acentos"] = False
+
+            sps_eq = str(perfil.get("sps_modo") or "HERDAR").upper()
+            if sps_eq == "INDIVIDUAL":
+                cfg_efetiva["sps_por_exame"] = True
+            elif sps_eq == "AGRUPADO":
+                cfg_efetiva["sps_por_exame"] = False
         else:
-            # Fallback genérico quando não casou com perfil CR/DR específico (apenas fora do modo restrito)
+            # Fallback genérico quando não casou com equipamento cadastrado (apenas fora do modo restrito)
             cfg_mod = str(cfg.get("modalidade") or "AUTO").upper()
             if cfg_mod == "AUTO":
-                if q_mod in ("DX", "CR", "DR"):
+                if q_mod in MODALIDADES_VALIDAS:
                     modalidade_resp = q_mod
                 else:
                     self._registrar_evento(
                         "C-FIND",
                         calling_aet,
                         ip,
-                        "Cliente não identificado sem Modality — cadastre o Calling AE nos perfis CR/DR",
+                        "Cliente não identificado sem Modality — cadastre o Calling AE nos equipamentos DICOM",
                     )
                     return
             else:
@@ -461,7 +512,7 @@ class MiniRisService:
             enviados += 1
             yield (
                 0xFF00,
-                _montar_dataset_mwl(reg, cfg, modalidade_resp, station_aet_resp, station_name_resp, mapa_codigos),
+                _montar_dataset_mwl(reg, cfg_efetiva, modalidade_resp, station_aet_resp, station_name_resp, mapa_codigos),
             )
 
         tag_perfil = perfil_nome or "generico"

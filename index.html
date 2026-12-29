@@ -14,7 +14,7 @@
       <div class="logo"><img id="headerLogo" src="/api/logo" alt="Logotipo da Unidade"></div>
       <div class="header-text">
         <h1 id="headerTitulo">UPA 24 H - Eugênio de Melo</h1>
-        <p><span id="headerSubtitulo">Prefeitura de São José dos Campos/SP</span> · Registro, consulta, dashboard e administração · <strong>v1.5.0</strong></p>
+        <p><span id="headerSubtitulo">Prefeitura de São José dos Campos/SP</span> · Registro, consulta, dashboard e administração · <strong>v1.6.0</strong></p>
       </div>
     </div>
 
@@ -452,51 +452,110 @@
                   <label for="mwlModoRestrito">Segurança DICOM (Calling AE)</label>
                   <select id="mwlModoRestrito">
                     <option value="0">Aberto / Testes (aceita consoles com modalidade explícita)</option>
-                    <option value="1">🔒 Restrito (apenas AE Titles/IPs dos perfis CR/DR)</option>
+                    <option value="1">🔒 Restrito (apenas Calling AE + IP dos equipamentos cadastrados)</option>
                   </select>
                 </div>
                 <div class="field">
                   <label for="mwlModalidade">Modalidade Fallback</label>
                   <select id="mwlModalidade">
-                    <option value="AUTO">Automático (usa perfis CR/DR)</option>
+                    <option value="AUTO">Automático (usa equipamentos cadastrados)</option>
                     <option value="DX">DX</option>
                     <option value="CR">CR</option>
                     <option value="DR">DR</option>
+                    <option value="CT">CT</option>
+                    <option value="MR">MR</option>
+                    <option value="US">US</option>
+                    <option value="MG">MG</option>
                   </select>
                 </div>
 
-                <!-- Perfil DR: Vieworks VXvue -->
-                <div class="mwl-perfil-card">
-                  <h4>🖥️ Perfil DR — Vieworks VXvue</h4>
-                  <div class="mwl-perfil-campos">
-                    <div class="field"><label for="drCallingAet">Calling AE Title</label><input id="drCallingAet" type="text" maxlength="16" value="VXVUE"></div>
-                    <div class="field"><label for="drStationAet">Station AE Title</label><input id="drStationAet" type="text" maxlength="16" value="VXVUE"></div>
-                    <div class="field"><label for="drStationName">Station Name</label><input id="drStationName" type="text" maxlength="16" value="DR_VXVUE"></div>
-                    <div class="field"><label for="drIpPermitido">IP do DR <small class="dica-campo">(opcional)</small></label><input id="drIpPermitido" type="text" placeholder="Qualquer IP"></div>
-                  </div>
-                </div>
-
-                <!-- Perfil CR: Agfa CR 15-X / NX -->
-                <div class="mwl-perfil-card">
-                  <h4>🖥️ Perfil CR — Agfa CR 15-X / Agfa NX</h4>
-                  <div class="mwl-perfil-campos">
-                    <div class="field"><label for="crCallingAet">Calling AE Title</label><input id="crCallingAet" type="text" maxlength="16" value="AGFA_CR15"></div>
-                    <div class="field"><label for="crStationAet">Station AE Title</label><input id="crStationAet" type="text" maxlength="16" value="AGFA_CR15"></div>
-                    <div class="field"><label for="crStationName">Station Name</label><input id="crStationName" type="text" maxlength="16" value="CR_AGFA15X"></div>
-                    <div class="field"><label for="crIpPermitido">IP do CR <small class="dica-campo">(opcional)</small></label><input id="crIpPermitido" type="text" placeholder="Qualquer IP"></div>
-                  </div>
-                </div>
-
                 <div class="field" style="grid-column:1 / -1;">
-                  <button type="submit" class="btn-update-aplicar" style="padding:11px 18px;">💾 Salvar Perfis e Aplicar Mini-RIS</button>
+                  <button type="submit" class="btn-update-aplicar" style="padding:11px 18px;">💾 Salvar Servidor Mini-RIS</button>
                 </div>
               </form>
 
+              <!-- CADASTRO GENÉRICO DE EQUIPAMENTOS DICOM (QUALQUER FABRICANTE / MODALIDADE) -->
+              <div class="mwl-diag-box" style="margin-top:14px;">
+                <div class="mwl-topo">
+                  <strong>🖥️ Equipamentos DICOM Cadastrados (Qualquer Fabricante / Modalidade)</strong>
+                  <span class="dica-campo">DX · CR · CT · MR · US · MG · RF · OT</span>
+                </div>
+                <p class="encerrar-dica">
+                  Cadastre quantos equipamentos precisar (Vieworks, Agfa, Fujifilm, Carestream, GE, Siemens, Ultrassom, Tomografia etc.), com codificação e modo SPS individuais por console.
+                </p>
+
+                <form id="formEquipamentoDicom" class="mwl-grid" style="margin-top:10px;gap:8px;">
+                  <input id="eqEditId" type="hidden" value="">
+                  <div class="field">
+                    <label for="eqNome">Nome do Equipamento *</label>
+                    <input id="eqNome" type="text" maxlength="80" placeholder="Ex: DR Sala 1 — Vieworks" required>
+                  </div>
+                  <div class="field">
+                    <label for="eqFabricante">Fabricante / Modelo</label>
+                    <input id="eqFabricante" type="text" maxlength="50" placeholder="Ex: Vieworks VXvue / Agfa CR 15-X">
+                  </div>
+                  <div class="field">
+                    <label for="eqModalidade">Modalidade *</label>
+                    <select id="eqModalidade">
+                      <option value="DX">DX — Raio-X Digital (DR)</option>
+                      <option value="CR">CR — Radiografia Computadorizada</option>
+                      <option value="DR">DR — Digital Radiography</option>
+                      <option value="CT">CT — Tomografia</option>
+                      <option value="MR">MR — Ressonância Magnética</option>
+                      <option value="US">US — Ultrassonografia</option>
+                      <option value="MG">MG — Mamografia</option>
+                      <option value="RF">RF — Fluoroscopia</option>
+                      <option value="OT">OT — Outro</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label for="eqCallingAet">Calling AE Title *</label>
+                    <input id="eqCallingAet" type="text" maxlength="16" placeholder="Ex: VXVUE, AGFA_CR15, US_SALA1" required>
+                  </div>
+                  <div class="field">
+                    <label for="eqStationAet">Station AE Title</label>
+                    <input id="eqStationAet" type="text" maxlength="16" placeholder="Igual ao Calling AE se vazio">
+                  </div>
+                  <div class="field">
+                    <label for="eqStationName">Station Name</label>
+                    <input id="eqStationName" type="text" maxlength="16" placeholder="Ex: DR_SALA1">
+                  </div>
+                  <div class="field">
+                    <label for="eqIpPermitido">IP Permitido <small class="dica-campo">(opcional)</small></label>
+                    <input id="eqIpPermitido" type="text" maxlength="45" placeholder="Qualquer IP (ou ex: 192.168.1.50)">
+                  </div>
+                  <div class="field">
+                    <label for="eqCodificacao">Codificação de Acentos</label>
+                    <select id="eqCodificacao">
+                      <option value="HERDAR">Herdar padrão do servidor</option>
+                      <option value="ISO_IR_100">Latin-1 (ISO_IR 100 — com acentos)</option>
+                      <option value="ASCII">ASCII puro (sem acentos)</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label for="eqSpsModo">Modo SPS (Múltiplos Exames)</label>
+                    <select id="eqSpsModo">
+                      <option value="HERDAR">Herdar padrão do servidor</option>
+                      <option value="AGRUPADO">Agrupado (1 etapa)</option>
+                      <option value="INDIVIDUAL">Individual (1 etapa por exame)</option>
+                    </select>
+                  </div>
+                  <div class="field" style="grid-column:1 / -1;display:flex;gap:8px;flex-direction:row;align-items:center;">
+                    <button type="submit" id="btnSalvarEquipamento" class="btn-backup">＋ Adicionar Equipamento</button>
+                    <button type="button" id="btnCancelarEditEq" class="btn-backup secundario" style="display:none;">Cancelar edição</button>
+                  </div>
+                </form>
+
+                <ul id="listaEquipamentosDicom" class="cadastro-lista" style="margin-top:12px;max-height:260px;">
+                  <li class="cadastro-item inativo"><span>Carregando equipamentos...</span></li>
+                </ul>
+              </div>
+
               <div class="mwl-guia">
-                <strong>📋 Como configurar no console do equipamento (IP atual desta máquina: <code id="guiaIpReal">127.0.0.1</code>):</strong>
+                <strong>📋 Dados para configurar em qualquer console DICOM (IP atual desta máquina: <code id="guiaIpReal">127.0.0.1</code>):</strong>
                 <ul>
-                  <li><strong>Vieworks VXvue (DR):</strong> vá em <code>Setting → DICOM → MWL</code>, use IP <code id="guiaIpVx">127.0.0.1</code>, Porta <code id="guiaPortaVx">4006</code>, Called AE <code id="guiaAetVx">UPAMWL</code> e Calling/Station AE <code id="guiaStationVx">VXVUE</code>.</li>
-                  <li><strong>Agfa CR 15-X (Agfa NX):</strong> abra o <em>NX Configuration Tool → DICOM / RIS Worklist</em>, use IP <code id="guiaIpAgfa">127.0.0.1</code>, Porta <code id="guiaPortaAgfa">4006</code>, Called AE <code id="guiaAetAgfa">UPAMWL</code> e Calling/Station AE <code id="guiaStationAgfa">AGFA_CR15</code>.</li>
+                  <li><strong>IP do Servidor MWL:</strong> <code id="guiaIpVx">127.0.0.1</code> · <strong>Porta TCP:</strong> <code id="guiaPortaVx">4006</code> · <strong>Called AE Title:</strong> <code id="guiaAetVx">UPAMWL</code></li>
+                  <li><strong>Calling / Station AE Title:</strong> informe o mesmo <code>Calling AE Title</code> cadastrado para o equipamento na lista acima (ex.: <code>VXVUE</code> no Vieworks, <code>AGFA_CR15</code> no Agfa NX).</li>
                 </ul>
               </div>
 
@@ -676,7 +735,7 @@
             <div class="encerrar-box update-box">
               <h3>🔄 Atualização do Sistema (GitHub)</h3>
               <p>
-                Versão instalada: <strong id="versaoInstaladaLabel">v1.5.0</strong> ·
+                Versão instalada: <strong id="versaoInstaladaLabel">v1.6.0</strong> ·
                 <span id="statusUpdateLabel" class="update-status">Clique em "Verificar atualização" para consultar o GitHub.</span>
               </p>
               <div id="notasUpdateBox" class="update-notas" style="display:none;"></div>

@@ -47,6 +47,7 @@ from atualizar import (
 )
 from dicom_mwl import (
     CONFIG_MWL_PADRAO,
+    MODALIDADES_VALIDAS,
     MiniRisService,
     detectar_ip_local,
     gerar_codigo_exame_estavel,
@@ -62,7 +63,7 @@ LOGO_CUSTOM_PATH = DATA_DIR / "logo_custom.png"
 LOGO_PADRAO_PATH = BASE_DIR / "img" / "logo.png"
 EXCEL_ORIGEM = DATA_DIR / "REGISTRO DE PACIENTES.xlsx"
 
-APP_VERSION = "v1.5.0"
+APP_VERSION = "v1.6.0"
 IDENTIDADE_PADRAO = {
     "titulo": "UPA 24 H - Eugênio de Melo",
     "subtitulo": "Prefeitura de São José dos Campos/SP",
@@ -502,6 +503,23 @@ def inicializar_banco() -> dict:
                     ativo INTEGER NOT NULL DEFAULT 1,
                     criado_em TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
                 );
+
+                CREATE TABLE IF NOT EXISTS equipamentos_dicom (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    nome TEXT NOT NULL,
+                    fabricante TEXT NOT NULL DEFAULT '',
+                    modelo TEXT NOT NULL DEFAULT '',
+                    modalidade TEXT NOT NULL DEFAULT 'DX',
+                    calling_aet TEXT NOT NULL UNIQUE,
+                    station_aet TEXT NOT NULL DEFAULT '',
+                    station_name TEXT NOT NULL DEFAULT '',
+                    ip_permitido TEXT NOT NULL DEFAULT '',
+                    codificacao TEXT NOT NULL DEFAULT 'HERDAR',
+                    sps_modo TEXT NOT NULL DEFAULT 'HERDAR',
+                    ativo INTEGER NOT NULL DEFAULT 1,
+                    observacoes TEXT NOT NULL DEFAULT '',
+                    criado_em TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+                );
                 """
             )
             conn.commit()
@@ -538,6 +556,47 @@ def inicializar_banco() -> dict:
                     "INSERT INTO meta (chave, valor) VALUES ('plantao_config', ?)",
                     (json.dumps(PLANTAO_CONFIG_PADRAO, ensure_ascii=False),),
                 )
+
+            # Migração automática dos perfis DR/CR iniciais para a tabela genérica equipamentos_dicom
+            qtd_eq = conn.execute("SELECT COUNT(*) FROM equipamentos_dicom").fetchone()[0]
+            if qtd_eq == 0:
+                row_mwl = conn.execute("SELECT valor FROM meta WHERE chave = 'mwl_config'").fetchone()
+                cfg_ini = mesclar_config_mwl(json.loads(row_mwl["valor"]) if row_mwl else {})
+                p_dr = cfg_ini.get("perfil_dr") or CONFIG_MWL_PADRAO["perfil_dr"]
+                p_cr = cfg_ini.get("perfil_cr") or CONFIG_MWL_PADRAO["perfil_cr"]
+                conn.execute(
+                    """
+                    INSERT OR IGNORE INTO equipamentos_dicom
+                        (nome, fabricante, modelo, modalidade, calling_aet, station_aet, station_name, ip_permitido, ativo)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        "DR — Vieworks VXvue", "Vieworks", "VXvue",
+                        str(p_dr.get("modalidade") or "DX").upper(),
+                        str(p_dr.get("calling_aet") or "VXVUE").upper(),
+                        str(p_dr.get("station_aet") or "VXVUE").upper(),
+                        str(p_dr.get("station_name") or "DR_VXVUE"),
+                        str(p_dr.get("ip_permitido") or ""),
+                        1 if p_dr.get("ativo", True) else 0,
+                    ),
+                )
+                conn.execute(
+                    """
+                    INSERT OR IGNORE INTO equipamentos_dicom
+                        (nome, fabricante, modelo, modalidade, calling_aet, station_aet, station_name, ip_permitido, ativo)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        "CR — Agfa CR 15-X", "Agfa", "CR 15-X / NX",
+                        str(p_cr.get("modalidade") or "CR").upper(),
+                        str(p_cr.get("calling_aet") or "AGFA_CR15").upper(),
+                        str(p_cr.get("station_aet") or "AGFA_CR15").upper(),
+                        str(p_cr.get("station_name") or "CR_AGFA15X"),
+                        str(p_cr.get("ip_permitido") or ""),
+                        1 if p_cr.get("ativo", True) else 0,
+                    ),
+                )
+                conn.commit()
 
             # Migração segura: código estável de procedimento nos cadastros de exames
             colunas_cad = {row["name"] for row in conn.execute("PRAGMA table_info(cadastros)").fetchall()}
@@ -1056,7 +1115,78 @@ def buscar_codigos_exames() -> dict:
     }
 
 
-MINI_RIS = MiniRisService(buscar_registros_mwl, buscar_codigos_exames)
+def buscar_equipamentos_mwl(incluir_inativos: bool = False) -> list:
+    """Retorna os equipamentos DICOM cadastrados na tabela genérica equipamentos_dicom."""
+    with DB_LOCK:
+        conn = abrir_conexao()
+        try:
+            sql = (
+                "SELECT id, nome, fabricante, modelo, modalidade, calling_aet, station_aet, station_name, "
+                "ip_permitido, codificacao, sps_modo, ativo, observacoes, criado_em "
+                "FROM equipamentos_dicom "
+                + ("" if incluir_inativos else "WHERE ativo = 1 ")
+                + "ORDER BY ativo DESC, modalidade ASC, nome COLLATE NOCASE"
+            )
+            rows = conn.execute(sql).fetchall()
+        finally:
+            conn.close()
+    return [
+        {
+            "id": r["id"],
+            "nome": r["nome"],
+            "fabricante": r["fabricante"],
+            "modelo": r["modelo"],
+            "modalidade": r["modalidade"],
+            "calling_aet": r["calling_aet"],
+            "station_aet": r["station_aet"],
+            "station_name": r["station_name"],
+            "ip_permitido": r["ip_permitido"],
+            "codificacao": r["codificacao"],
+            "sps_modo": r["sps_modo"],
+            "ativo": bool(r["ativo"]),
+            "observacoes": r["observacoes"],
+            "criado_em": iso_para_br(r["criado_em"]),
+        }
+        for r in rows
+    ]
+
+
+def sincronizar_perfis_legados_para_equipamentos(cfg: dict) -> None:
+    """Mantém retrocompatibilidade quando perfil_dr/perfil_cr são enviados via /api/admin/mwl/config."""
+    with DB_LOCK:
+        conn = abrir_conexao()
+        try:
+            for chave, mod_padrao in (("perfil_dr", "DX"), ("perfil_cr", "CR")):
+                p = cfg.get(chave)
+                if not isinstance(p, dict):
+                    continue
+                caet = str(p.get("calling_aet") or "").strip().upper()[:16]
+                if not caet:
+                    continue
+                mod = str(p.get("modalidade") or mod_padrao).strip().upper()
+                saet = str(p.get("station_aet") or caet).strip().upper()[:16]
+                sname = str(p.get("station_name") or "").strip()[:16]
+                ip_p = str(p.get("ip_permitido") or "").strip()[:45]
+                ativo = 1 if p.get("ativo", True) else 0
+                row = conn.execute(
+                    "SELECT id FROM equipamentos_dicom WHERE UPPER(calling_aet) = ? OR (modalidade = ? AND id <= 2) ORDER BY id ASC LIMIT 1",
+                    (caet, mod),
+                ).fetchone()
+                if row:
+                    conn.execute(
+                        """
+                        UPDATE equipamentos_dicom
+                        SET modalidade = ?, calling_aet = ?, station_aet = ?, station_name = ?, ip_permitido = ?, ativo = ?
+                        WHERE id = ?
+                        """,
+                        (mod, caet, saet, sname, ip_p, ativo, row["id"]),
+                    )
+            conn.commit()
+        finally:
+            conn.close()
+
+
+MINI_RIS = MiniRisService(buscar_registros_mwl, buscar_codigos_exames, buscar_equipamentos_mwl)
 SIMULADOR_PROC = None
 
 
@@ -1483,7 +1613,20 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
             if rota == "/api/admin/mwl/config":
                 if not self._exigir_admin():
                     return
-                self._enviar_json({"ok": True, "mwl": MINI_RIS.status()})
+                self._enviar_json({
+                    "ok": True,
+                    "mwl": MINI_RIS.status(),
+                    "equipamentos": buscar_equipamentos_mwl(incluir_inativos=True),
+                })
+                return
+
+            if rota == "/api/admin/mwl/equipamentos":
+                if not self._exigir_admin():
+                    return
+                self._enviar_json({
+                    "ok": True,
+                    "equipamentos": buscar_equipamentos_mwl(incluir_inativos=True),
+                })
                 return
 
             if rota == "/api/admin/verificar-atualizacao":
@@ -1828,11 +1971,15 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
                         p_alvo = 104
                     alvos_remotos.append(("Destino Testado", host_alvo, p_alvo, ae_alvo or "CONSOLE"))
                 else:
-                    for nome_p, chave_p in (("DR (Vieworks VXvue)", "perfil_dr"), ("CR (Agfa CR 15-X)", "perfil_cr")):
-                        p_cfg = cfg.get(chave_p) or {}
-                        ip_p = str(p_cfg.get("ip_permitido") or "").strip()
+                    for eq in buscar_equipamentos_mwl(incluir_inativos=False):
+                        ip_p = str(eq.get("ip_permitido") or "").strip()
                         if ip_p:
-                            alvos_remotos.append((nome_p, ip_p, 104, p_cfg.get("station_aet") or "CONSOLE"))
+                            alvos_remotos.append((
+                                f"{eq['nome']} ({eq['modalidade']})",
+                                ip_p,
+                                104,
+                                eq.get("station_aet") or eq.get("calling_aet") or "CONSOLE",
+                            ))
 
                 if not alvos_remotos:
                     resultados.append({
@@ -2169,6 +2316,64 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
                             detalhes="Encerramento de plantão",
                         )
                 self._enviar_json({"ok": True})
+                return
+
+            if rota == "/api/admin/mwl/equipamentos":
+                if not self._exigir_admin():
+                    return
+                nome = str(body.get("nome", "")).strip()[:80]
+                fabricante = str(body.get("fabricante", "")).strip()[:50]
+                modelo = str(body.get("modelo", "")).strip()[:50]
+                modalidade = str(body.get("modalidade", "DX")).strip().upper()
+                calling_aet = str(body.get("calling_aet", "")).strip().upper()[:16]
+                station_aet = str(body.get("station_aet", "") or calling_aet).strip().upper()[:16]
+                station_name = str(body.get("station_name", "") or calling_aet).strip()[:16]
+                ip_permitido = str(body.get("ip_permitido", "")).strip()[:45]
+                codificacao = str(body.get("codificacao", "HERDAR")).strip().upper()
+                sps_modo = str(body.get("sps_modo", "HERDAR")).strip().upper()
+                observacoes = str(body.get("observacoes", "")).strip()[:200]
+
+                if not nome or not calling_aet:
+                    self._enviar_json({"ok": False, "erro": "Nome do equipamento e Calling AE Title são obrigatórios."}, HTTPStatus.BAD_REQUEST)
+                    return
+                if modalidade not in MODALIDADES_VALIDAS:
+                    self._enviar_json({"ok": False, "erro": f"Modalidade inválida. Use: {', '.join(MODALIDADES_VALIDAS)}."}, HTTPStatus.BAD_REQUEST)
+                    return
+                if codificacao not in ("HERDAR", "ISO_IR_100", "ASCII"):
+                    codificacao = "HERDAR"
+                if sps_modo not in ("HERDAR", "AGRUPADO", "INDIVIDUAL"):
+                    sps_modo = "HERDAR"
+
+                with DB_LOCK:
+                    conn = abrir_conexao()
+                    try:
+                        cur = conn.execute(
+                            """
+                            INSERT INTO equipamentos_dicom
+                                (nome, fabricante, modelo, modalidade, calling_aet, station_aet, station_name,
+                                 ip_permitido, codificacao, sps_modo, ativo, observacoes)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+                            """,
+                            (nome, fabricante, modelo, modalidade, calling_aet, station_aet, station_name,
+                             ip_permitido, codificacao, sps_modo, observacoes),
+                        )
+                        eq_id = cur.lastrowid
+                        registrar_evento_auditoria(
+                            "EQUIPAMENTO_DICOM_CRIADO",
+                            operador="ADMIN",
+                            detalhes=f"{nome} ({modalidade}) · CallingAE={calling_aet} · IP={ip_permitido or 'qualquer'}",
+                            conn=conn,
+                        )
+                        conn.commit()
+                    except sqlite3.IntegrityError:
+                        self._enviar_json({"ok": False, "erro": f"Já existe um equipamento com Calling AE Title '{calling_aet}'."}, HTTPStatus.CONFLICT)
+                        return
+                    finally:
+                        conn.close()
+                self._enviar_json(
+                    {"ok": True, "id": eq_id, "equipamentos": buscar_equipamentos_mwl(incluir_inativos=True)},
+                    HTTPStatus.CREATED,
+                )
                 return
 
             if rota == "/api/admin/operadores":
@@ -2545,8 +2750,73 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
                 if not self._exigir_admin():
                     return
                 cfg = salvar_config_mwl(body)
+                if "perfil_dr" in body or "perfil_cr" in body:
+                    sincronizar_perfis_legados_para_equipamentos(cfg)
                 st = MINI_RIS.iniciar(cfg)
-                self._enviar_json({"ok": True, "mwl": st})
+                self._enviar_json({
+                    "ok": True,
+                    "mwl": st,
+                    "equipamentos": buscar_equipamentos_mwl(incluir_inativos=True),
+                })
+                return
+
+            m_eq = re.match(r"^/api/admin/mwl/equipamentos/(\d+)$", rota)
+            if m_eq:
+                if not self._exigir_admin():
+                    return
+                eq_id = int(m_eq.group(1))
+                with DB_LOCK:
+                    conn = abrir_conexao()
+                    try:
+                        atual = conn.execute("SELECT * FROM equipamentos_dicom WHERE id = ?", (eq_id,)).fetchone()
+                        if not atual:
+                            self._enviar_json({"ok": False, "erro": "Equipamento DICOM não encontrado."}, HTTPStatus.NOT_FOUND)
+                            return
+                        nome = str(body.get("nome", atual["nome"])).strip()[:80]
+                        fabricante = str(body.get("fabricante", atual["fabricante"])).strip()[:50]
+                        modelo = str(body.get("modelo", atual["modelo"])).strip()[:50]
+                        modalidade = str(body.get("modalidade", atual["modalidade"])).strip().upper()
+                        calling_aet = str(body.get("calling_aet", atual["calling_aet"])).strip().upper()[:16]
+                        station_aet = str(body.get("station_aet", atual["station_aet"])).strip().upper()[:16]
+                        station_name = str(body.get("station_name", atual["station_name"])).strip()[:16]
+                        ip_permitido = str(body.get("ip_permitido", atual["ip_permitido"])).strip()[:45]
+                        codificacao = str(body.get("codificacao", atual["codificacao"])).strip().upper()
+                        sps_modo = str(body.get("sps_modo", atual["sps_modo"])).strip().upper()
+                        ativo = 1 if body.get("ativo", bool(atual["ativo"])) else 0
+                        observacoes = str(body.get("observacoes", atual["observacoes"])).strip()[:200]
+
+                        if not nome or not calling_aet:
+                            self._enviar_json({"ok": False, "erro": "Nome e Calling AE Title são obrigatórios."}, HTTPStatus.BAD_REQUEST)
+                            return
+                        if modalidade not in MODALIDADES_VALIDAS:
+                            self._enviar_json({"ok": False, "erro": "Modalidade inválida."}, HTTPStatus.BAD_REQUEST)
+                            return
+                        if codificacao not in ("HERDAR", "ISO_IR_100", "ASCII"):
+                            codificacao = "HERDAR"
+                        if sps_modo not in ("HERDAR", "AGRUPADO", "INDIVIDUAL"):
+                            sps_modo = "HERDAR"
+
+                        conn.execute(
+                            """
+                            UPDATE equipamentos_dicom
+                            SET nome = ?, fabricante = ?, modelo = ?, modalidade = ?, calling_aet = ?,
+                                station_aet = ?, station_name = ?, ip_permitido = ?, codificacao = ?,
+                                sps_modo = ?, ativo = ?, observacoes = ?
+                            WHERE id = ?
+                            """,
+                            (nome, fabricante, modelo, modalidade, calling_aet, station_aet, station_name,
+                             ip_permitido, codificacao, sps_modo, ativo, observacoes, eq_id),
+                        )
+                        registrar_evento_auditoria(
+                            "EQUIPAMENTO_DICOM_ATUALIZADO",
+                            operador="ADMIN",
+                            detalhes=f"#{eq_id} {nome} ({modalidade}) · CallingAE={calling_aet} · cod={codificacao} · ativo={bool(ativo)}",
+                            conn=conn,
+                        )
+                        conn.commit()
+                    finally:
+                        conn.close()
+                self._enviar_json({"ok": True, "id": eq_id, "equipamentos": buscar_equipamentos_mwl(incluir_inativos=True)})
                 return
 
             m_mwl = re.match(r"^/api/registros/(\d+)/mwl-status$", rota)
@@ -2773,6 +3043,31 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
                 if LOGO_CUSTOM_PATH.is_file():
                     LOGO_CUSTOM_PATH.unlink()
                 self._enviar_json({"ok": True, "identidade": ler_identidade()})
+                return
+
+            m_eq = re.match(r"^/api/admin/mwl/equipamentos/(\d+)$", rota)
+            if m_eq:
+                if not self._exigir_admin():
+                    return
+                eq_id = int(m_eq.group(1))
+                with DB_LOCK:
+                    conn = abrir_conexao()
+                    try:
+                        ant = conn.execute("SELECT nome, calling_aet FROM equipamentos_dicom WHERE id = ?", (eq_id,)).fetchone()
+                        if not ant:
+                            self._enviar_json({"ok": False, "erro": "Equipamento DICOM não encontrado."}, HTTPStatus.NOT_FOUND)
+                            return
+                        conn.execute("DELETE FROM equipamentos_dicom WHERE id = ?", (eq_id,))
+                        registrar_evento_auditoria(
+                            "EQUIPAMENTO_DICOM_EXCLUIDO",
+                            operador="ADMIN",
+                            detalhes=f"#{eq_id} {ant['nome']} ({ant['calling_aet']})",
+                            conn=conn,
+                        )
+                        conn.commit()
+                    finally:
+                        conn.close()
+                self._enviar_json({"ok": True, "id": eq_id, "equipamentos": buscar_equipamentos_mwl(incluir_inativos=True)})
                 return
 
             m_op = re.match(r"^/api/admin/operadores/(\d+)$", rota)

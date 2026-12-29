@@ -46,7 +46,7 @@ Mantivemos a arquitetura intencionalmente enxuta para facilitar a manutenção e
 
 ---
 
-## O que o sistema já faz (`v1.5.0`)
+## O que o sistema já faz (`v1.6.0`)
 
 ### 1. Identidade Visual Configurável (White-Label para qualquer Unidade)
 * **Título, Subtítulo, Logotipo e Formato de ID PACS personalizáveis** diretamente em **🔐 Admin → 🗄️ Arquivo & Limpeza** (sem editar código).
@@ -62,11 +62,9 @@ Mantivemos a arquitetura intencionalmente enxuta para facilitar a manutenção e
 * **Padronização automática em MAIÚSCULO** no formulário e na API (incluindo acentuação).
 * **Resiliência de dados:** backups automáticos diários em `data/backups/` (retenção de 30 dias), backup manual e download do `.db`.
 
-### 3. Mini-RIS — DICOM Modality Worklist (MWL) & Simulador DR/CR
-* Servidor **DICOM MWL** embarcado rodando em paralelo ao servidor web (`127.0.0.1:4006` por padrão ou `0.0.0.0` para rede local, com detecção automática do IP real da máquina).
-* **Perfis independentes CR e DR** identificados por Calling AE Title / IP / Station AE Title:
-  * **Vieworks VXvue (DR)** — `Modality=DX`, `VXVUE`, `DR_VXVUE` (`Setting → DICOM → MWL`).
-  * **Agfa CR 15-X / Agfa NX (CR)** — `Modality=CR`, `AGFA_CR15`, `CR_AGFA15X` (responde `CR` mesmo em consultas sem `Modality`).
+### 3. Mini-RIS — Servidor DICOM Modality Worklist (MWL) Genérico & Simulador
+* Servidor **DICOM MWL** embarcado e **agnóstico a fabricante** rodando em paralelo ao servidor web (`127.0.0.1:4006` local ou `0.0.0.0` em rede local, com detecção automática do IP real da máquina).
+* **Cadastro dinâmico e ilimitado de equipamentos DICOM (`v1.6.0`):** cadastre quantos consoles e modalidades precisar diretamente em **🔐 Admin → 📡 Mini-RIS** (`DX`, `CR`, `DR`, `CT`, `MR`, `US`, `MG`, `RF`, `OT`), cada um com seu próprio `Calling AE Title`, `Station AE`, `Station Name`, `IP permitido`, **codificação individual** (`ISO_IR 100` ou `ASCII` puro por equipamento!) e **modo `SPS` individual** (agrupado ou 1 etapa por exame). Já vem pré-configurado com **Vieworks VXvue (`DX`)** e **Agfa CR 15-X (`CR`)** como exemplos editáveis.
 * Sem limite arbitrário de pendentes (testado com **>500 registros**), filtro AND de `ScheduledStationName`, busca parcial `PersonName` (`MARIA^*`), opção de **1 etapa `SPS` por exame** ou agrupado, `OperatorsName` correto para o técnico e **log ao vivo de conexões DICOM** no painel Admin.
 * **Diagnóstico de Conexão (Semáforo 🟢/🟡/🔴) no Admin:** botão **🩺 Testar Conexão** com auto-teste DICOM `C-ECHO` no Mini-RIS + verificação TCP/DICOM em qualquer IP/Porta do CR ou DR, informando a causa exata de falhas (timeout, firewall, porta fechada) e garantindo operação independente do Livro Digital.
 * **Simulador Visual Paralelo DR/CR (`abrir-simulador-dr-cr.bat` / `simulador_console.py` / `simulador/index.html`):** pode ser aberto com 1 clique pelo botão **🖥️ Abrir Simulador DR/CR** na aba Admin ou executando `abrir-simulador-dr-cr.bat` (`http://127.0.0.1:8085`). Simula em tempo real o **Vieworks VXvue (`DX`)** — incluindo tela de **Exposure Mode** com mapa anatômico, parâmetros APR (`kVp`/`mAs`), aquisição simulada e overlays DICOM — e o **Agfa CR 15-X (`CR`)**, com Worklist real (`C-FIND`), Auto-Refresh, preenchimento automático dos dados do paciente ao clicar, teste de estresse (20x) e escuta `C-ECHO` na porta `11112` para validar o semáforo de diagnóstico do Admin.

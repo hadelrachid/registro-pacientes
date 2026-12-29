@@ -64,7 +64,11 @@ class TestSistemaRadiologia(unittest.TestCase):
 
         # Sobe Mini-RIS em porta livre
         cls.mwl_port = _porta_livre()
-        servidor.MINI_RIS = MiniRisService(servidor.buscar_registros_mwl, servidor.buscar_codigos_exames)
+        servidor.MINI_RIS = MiniRisService(
+            servidor.buscar_registros_mwl,
+            servidor.buscar_codigos_exames,
+            servidor.buscar_equipamentos_mwl,
+        )
         cfg = servidor.salvar_config_mwl({
             "ativo": True,
             "host": "127.0.0.1",
@@ -811,6 +815,115 @@ class TestSistemaRadiologia(unittest.TestCase):
             mesclar_config_mwl({}), "DX", "VXVUE", "DR_VXVUE",
         )
         self.assertEqual(str(ds_pacs.PatientID), "EM A2213/27/12/2026")
+
+    # 11. Mini-RIS Genérico: cadastro ilimitado de equipamentos/modalidades (US, CT, DX, CR) e overrides individuais
+    def test_11_mwl_generico_multi_equipamentos(self):
+        token_adm = self._login_admin()
+
+        # Migração automática criou os 2 equipamentos iniciais (DX e CR)
+        st, _, raw = self._req("/api/admin/mwl/equipamentos", token=token_adm)
+        self.assertEqual(st, 200)
+        eqs_ini = json.loads(raw.decode())["equipamentos"]
+        self.assertGreaterEqual(len(eqs_ini), 2)
+
+        # Cadastra 3º equipamento (Ultrassom US com ISO_IR_100) e 4º (Tomógrafo CT com ASCII + SPS individual)
+        st, _, raw = self._req(
+            "/api/admin/mwl/equipamentos",
+            "POST",
+            {
+                "nome": "Ultrassom Sala 3",
+                "fabricante": "Mindray",
+                "modalidade": "US",
+                "calling_aet": "US_SALA3",
+                "station_aet": "US_SALA3",
+                "station_name": "US_SALA3",
+                "codificacao": "ISO_IR_100",
+                "sps_modo": "AGRUPADO",
+            },
+            token=token_adm,
+        )
+        self.assertEqual(st, 201)
+        us_id = json.loads(raw.decode())["id"]
+
+        st, _, raw = self._req(
+            "/api/admin/mwl/equipamentos",
+            "POST",
+            {
+                "nome": "Tomógrafo GE",
+                "fabricante": "GE",
+                "modalidade": "CT",
+                "calling_aet": "CT_GE",
+                "station_aet": "CT_GE",
+                "station_name": "CT_SALA1",
+                "codificacao": "ASCII",
+                "sps_modo": "INDIVIDUAL",
+            },
+            token=token_adm,
+        )
+        self.assertEqual(st, 201)
+        ct_id = json.loads(raw.decode())["id"]
+
+        # Cria paciente acentuado com 2 exames
+        st, _, raw = self._req(
+            "/api/registros",
+            "POST",
+            {
+                "nome": "JOÃO DA CONCEIÇÃO",
+                "faa": "9988",
+                "medico": "DR LUÍS",
+                "clinica": "ADULTO",
+                "exames": "TÓRAX PA, ABDÔMEN",
+                "incidencias": 2,
+                "tecnico": "ANDRÉ",
+            },
+        )
+        self.assertEqual(st, 201)
+
+        if DICOM_DISPONIVEL:
+            from pynetdicom import AE
+            from pynetdicom.sop_class import ModalityWorklistInformationFind
+            from pydicom.dataset import Dataset
+
+            def _cfind_eq(calling_aet, mod):
+                ae = AE(ae_title=calling_aet)
+                ae.add_requested_context(ModalityWorklistInformationFind)
+                assoc = ae.associate("127.0.0.1", self.mwl_port, ae_title="UPAMWL")
+                self.assertTrue(assoc.is_established)
+                q = Dataset()
+                q.PatientName = "*JOAO*"
+                q.PatientID = ""
+                sps = Dataset()
+                sps.Modality = mod
+                sps.ScheduledStationAETitle = calling_aet
+                q.ScheduledProcedureStepSequence = [sps]
+                res = []
+                for status, ident in assoc.send_c_find(q, ModalityWorklistInformationFind):
+                    if status and status.Status in (0xFF00, 0xFF01) and ident:
+                        res.append(ident)
+                assoc.release()
+                return res
+
+            # US recebe Modality=US com ISO_IR 100 (preservando acento) e 1 SPS agrupado
+            itens_us = _cfind_eq("US_SALA3", "US")
+            self.assertGreaterEqual(len(itens_us), 1)
+            self.assertEqual(str(itens_us[0].SpecificCharacterSet), "ISO_IR 100")
+            self.assertIn("JOÃO", str(itens_us[0].PatientName))
+            self.assertEqual(str(itens_us[0].ScheduledProcedureStepSequence[0].Modality), "US")
+            self.assertEqual(len(itens_us[0].ScheduledProcedureStepSequence), 1)
+
+            # CT recebe Modality=CT com ISO_IR 6 (ASCII sem acento) e 2 SPS individuais!
+            itens_ct = _cfind_eq("CT_GE", "CT")
+            self.assertGreaterEqual(len(itens_ct), 1)
+            self.assertEqual(str(itens_ct[0].SpecificCharacterSet), "ISO_IR 6")
+            self.assertIn("JOAO DA CONCEICAO", str(itens_ct[0].PatientName))
+            self.assertEqual(str(itens_ct[0].ScheduledProcedureStepSequence[0].Modality), "CT")
+            self.assertEqual(len(itens_ct[0].ScheduledProcedureStepSequence), 2)
+
+        # Limpa equipamentos extras criados no teste
+        st, _, _ = self._req(f"/api/admin/mwl/equipamentos/{us_id}", "DELETE", token=token_adm)
+        self.assertEqual(st, 200)
+        st, _, _ = self._req(f"/api/admin/mwl/equipamentos/{ct_id}", "DELETE", token=token_adm)
+        self.assertEqual(st, 200)
 
 
 if __name__ == "__main__":
