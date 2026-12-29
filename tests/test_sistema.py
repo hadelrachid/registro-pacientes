@@ -120,9 +120,23 @@ class TestSistemaRadiologia(unittest.TestCase):
             return resp.status, resp.headers, resp.read()
 
     def _login_admin(self) -> str:
-        st, _, raw = self._req("/api/admin/login", "POST", {"senha": servidor.SENHA_ADMIN_PADRAO})
+        senha_teste = getattr(self.__class__, "_admin_senha_atual", servidor.SENHA_ADMIN_PADRAO)
+        st, _, raw = self._req("/api/admin/login", "POST", {"senha": senha_teste})
         self.assertEqual(st, 200)
-        return json.loads(raw.decode("utf-8"))["token"]
+        dados = json.loads(raw.decode("utf-8"))
+        tk = dados["token"]
+        if dados.get("senha_padrao"):
+            # Confirma bloqueio 403 enquanto senha padrão (1234) não for trocada
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                self._req("/api/admin/auditoria?limit=5", token=tk)
+            self.assertEqual(ctx.exception.code, 403)
+            self.assertTrue(json.loads(ctx.exception.read().decode()).get("troca_senha_obrigatoria"))
+            # Altera para senha forte para os testes seguintes
+            nova = "AdminTeste!2026"
+            st_s, _, _ = self._req("/api/admin/senha", "POST", {"senha_atual": senha_teste, "nova_senha": nova}, token=tk)
+            self.assertEqual(st_s, 200)
+            self.__class__._admin_senha_atual = nova
+        return tk
 
     # 1. Auditoria estática HTML vs JS
     def test_01_auditoria_estatica_html_js(self):
@@ -351,11 +365,21 @@ class TestSistemaRadiologia(unittest.TestCase):
         self.assertEqual(diag["resultados"][0]["cor"], "verde")
         self.assertEqual(diag["resultados"][1]["cor"], "vermelho")
 
-        # 6g) Modo Restrito DICOM bloqueia Calling AE desconhecido + suporte a >8 exames sem truncamento
+        # 6g) Modo Restrito DICOM exige Calling AE + IP cadastrado; bloqueia sem IP e bloqueia INTRUSO
         self._req("/api/admin/mwl/config", "PUT", {"modo_restrito": True, "porta": self.mwl_port}, token=token)
         self.assertEqual(len(_query("INTRUSO_AE", mod="DX")), 0)
+        # Sem IP cadastrado no VXVUE, modo restrito bloqueia!
+        self.assertEqual(len(_query("VXVUE", mod="DX")), 0)
+        # Configura IP 127.0.0.1 no VXVUE -> agora autoriza!
+        self._req("/api/admin/mwl/config", "PUT", {
+            "modo_restrito": True, "porta": self.mwl_port,
+            "perfil_dr": {"ip_permitido": "127.0.0.1"},
+        }, token=token)
         self.assertGreaterEqual(len(_query("VXVUE", mod="DX")), 1)
-        self._req("/api/admin/mwl/config", "PUT", {"modo_restrito": False, "porta": self.mwl_port}, token=token)
+        self._req("/api/admin/mwl/config", "PUT", {
+            "modo_restrito": False, "porta": self.mwl_port,
+            "perfil_dr": {"ip_permitido": ""},
+        }, token=token)
 
         dez_exames = ", ".join(f"EXAME_{i}" for i in range(1, 11))
         self._req("/api/registros", "POST", {
@@ -724,14 +748,19 @@ class TestSistemaRadiologia(unittest.TestCase):
         self.assertEqual(json.loads(raw.decode())["mwl_status"], "PENDENTE")
         self.assertTrue(any(r["id"] == reg_id for r in servidor.buscar_registros_mwl(True)))
 
-        # 5. Modo Restrito DICOM: INTRUSO enviando ScheduledStationAETitle='VXVUE' deve ser bloqueado!
+        # 5. Modo Restrito DICOM: exige Calling AE + IP (bloqueia INTRUSO e bloqueia VXVUE sem IP)
         from dicom_mwl import MiniRisService, CONFIG_MWL_PADRAO, mesclar_config_mwl
         cfg_r = mesclar_config_mwl({"modo_restrito": True})
         svc = MiniRisService(lambda _: [])
         p_nome, p_cfg = svc._identificar_perfil(cfg_r, "INTRUSO", "127.0.0.1", "VXVUE", "DX")
         self.assertIsNone(p_nome)
         self.assertIsNone(p_cfg)
-        p_nome_ok, _ = svc._identificar_perfil(cfg_r, "VXVUE", "127.0.0.1", "VXVUE", "DX")
+        # VXVUE sem ip_permitido também deve ser rejeitado no modo restrito
+        p_sem_ip, _ = svc._identificar_perfil(cfg_r, "VXVUE", "127.0.0.1", "VXVUE", "DX")
+        self.assertIsNone(p_sem_ip)
+        # Com ip_permitido batendo, autoriza!
+        cfg_r_ip = mesclar_config_mwl({"modo_restrito": True, "perfil_dr": {"ip_permitido": "127.0.0.1"}})
+        p_nome_ok, _ = svc._identificar_perfil(cfg_r_ip, "VXVUE", "127.0.0.1", "VXVUE", "DX")
         self.assertEqual(p_nome_ok, "perfil_dr")
 
         # 6. Auditoria de edição contém diff antes->depois
@@ -924,6 +953,87 @@ class TestSistemaRadiologia(unittest.TestCase):
         self.assertEqual(st, 200)
         st, _, _ = self._req(f"/api/admin/mwl/equipamentos/{ct_id}", "DELETE", token=token_adm)
         self.assertEqual(st, 200)
+
+    # 12. Correções v1.6.1: fail-closed sem equipamentos, patient_id_pacs congelado, encerrar-ano completo e SHA-256 obrigatório
+    def test_12_hardening_v161(self):
+        token_adm = self._login_admin()
+
+        # 1. Desativar TODOS os equipamentos NÃO pode cair no fallback perfil_dr/perfil_cr
+        from dicom_mwl import MiniRisService, mesclar_config_mwl
+        svc_vazio = MiniRisService(lambda _: [], buscar_equipamentos_fn=lambda incluir_inativos=False: [])
+        cfg_r = mesclar_config_mwl({"modo_restrito": True, "perfil_dr": {"ip_permitido": "127.0.0.1"}})
+        self.assertEqual(svc_vazio._obter_equipamentos(cfg_r), [])
+        p_nome, _ = svc_vazio._identificar_perfil(cfg_r, "VXVUE", "127.0.0.1", "VXVUE", "DX")
+        self.assertIsNone(p_nome)
+
+        # 2. patient_id_pacs congelado na criação: editar clínica ou sigla da unidade NÃO muda o ID já gerado
+        self._req(
+            "/api/admin/identidade", "PUT",
+            {"titulo": "UPA Eugênio", "pacs_id_ativo": True, "pacs_id_sigla": "EM", "pacs_id_incluir_clinica": True, "pacs_id_incluir_data": True},
+            token=token_adm,
+        )
+        st, _, raw = self._req("/api/registros", "POST", {
+            "nome": "PACIENTE CONGELADO", "faa": "222", "medico": "DR TESTE",
+            "clinica": "ADULTO", "exames": "TORAX PA", "incidencias": 1,
+            "tecnico": "RACHID", "data_nascimento": "1985-04-12", "sexo": "M",
+        })
+        self.assertEqual(st, 201)
+        reg_criado = json.loads(raw.decode())["registro"]
+        pid_original = reg_criado["patient_id_pacs"]
+        self.assertTrue(pid_original.startswith("EM A222/"), pid_original)
+
+        # Edita clínica para PEDIATRIA e muda sigla da unidade para NH -> patient_id_pacs deve permanecer idêntico!
+        self._req(f"/api/registros/{reg_criado['id']}", "PUT", {
+            "nome": "PACIENTE CONGELADO", "faa": "222", "medico": "DR TESTE",
+            "clinica": "PEDIATRIA", "exames": "TORAX PA", "incidencias": 1, "tecnico": "RACHID",
+        })
+        self._req(
+            "/api/admin/identidade", "PUT",
+            {"titulo": "UPA Novo Horizonte", "pacs_id_ativo": True, "pacs_id_sigla": "NH", "pacs_id_incluir_clinica": True, "pacs_id_incluir_data": True},
+            token=token_adm,
+        )
+        st, _, raw = self._req("/api/registros")
+        reg_depois = next(r for r in json.loads(raw.decode())["registros"] if r["id"] == reg_criado["id"])
+        self.assertEqual(reg_depois["patient_id_pacs"], pid_original)
+
+        # 3. encerrar-ano inclui excluídos logicamente, data_nascimento e sexo no ZIP anual
+        st, _, raw = self._req("/api/registros", "POST", {
+            "nome": "PACIENTE EXCLUIDO ZIP", "faa": "333", "medico": "DR TESTE",
+            "clinica": "ADULTO", "exames": "BACIA", "incidencias": 1,
+            "tecnico": "RACHID", "data_nascimento": "1977-08-09", "sexo": "F",
+        })
+        exc_id = json.loads(raw.decode())["registro"]["id"]
+        self._req(f"/api/registros/{exc_id}", "DELETE", token=token_adm)
+
+        ano_atual = str(servidor.datetime.datetime.now().year)
+        st, _, raw = self._req("/api/admin/encerrar-ano", "POST", {"ano": ano_atual}, token=token_adm)
+        self.assertEqual(st, 200)
+        arq_zip = servidor.ARQUIVOS_DIR / json.loads(raw.decode())["arquivo_zip"]
+        self.assertTrue(arq_zip.is_file())
+        import zipfile
+        with zipfile.ZipFile(arq_zip, "r") as zf:
+            resumo_nome = next(n for n in zf.namelist() if "Resumo_Anual" in n)
+            abas = servidor.ler_xlsx(io.BytesIO(zf.read(resumo_nome)))
+            linhas_reg = abas.get("Todos os Registros") or []
+            texto_linhas = "\n".join(" ".join(str(c) for c in row) for row in linhas_reg)
+            self.assertIn("PACIENTE EXCLUIDO ZIP", texto_linhas)
+            self.assertIn("EXCLUÍDO", texto_linhas)
+            self.assertIn("1977-08-09", texto_linhas)
+
+        # 4. atualizar.py aborta quando a release não possui arquivo .sha256
+        import atualizar
+        orig_verif = atualizar.verificar_atualizacao
+        try:
+            atualizar.verificar_atualizacao = lambda v=None: {
+                "ok": True, "disponivel": True, "versao_atual": "v1.6.0",
+                "versao_remota": "v9.9.9", "zip_url": "https://example.invalid/x.zip",
+                "sha256_url": "", "sha256_disponivel": False,
+            }
+            res_sem_sha = atualizar.aplicar_atualizacao("v1.6.0")
+            self.assertFalse(res_sem_sha["ok"])
+            self.assertIn("sha256", res_sem_sha["erro"].lower())
+        finally:
+            atualizar.verificar_atualizacao = orig_verif
 
 
 if __name__ == "__main__":

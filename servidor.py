@@ -63,7 +63,7 @@ LOGO_CUSTOM_PATH = DATA_DIR / "logo_custom.png"
 LOGO_PADRAO_PATH = BASE_DIR / "img" / "logo.png"
 EXCEL_ORIGEM = DATA_DIR / "REGISTRO DE PACIENTES.xlsx"
 
-APP_VERSION = "v1.6.0"
+APP_VERSION = "v1.6.1"
 IDENTIDADE_PADRAO = {
     "titulo": "UPA 24 H - Eugênio de Melo",
     "subtitulo": "Prefeitura de São José dos Campos/SP",
@@ -546,6 +546,22 @@ def inicializar_banco() -> dict:
                 conn.execute("ALTER TABLE registros ADD COLUMN status_exame TEXT NOT NULL DEFAULT 'NAO_INICIADO'")
             if "observacoes" not in colunas_reg:
                 conn.execute("ALTER TABLE registros ADD COLUMN observacoes TEXT NOT NULL DEFAULT ''")
+            if "patient_id_pacs" not in colunas_reg:
+                conn.execute("ALTER TABLE registros ADD COLUMN patient_id_pacs TEXT NOT NULL DEFAULT ''")
+                # Preenche registros antigos vazios uma única vez para congelar o ID
+                row_id_meta = conn.execute("SELECT valor FROM meta WHERE chave = 'identidade'").fetchone()
+                ident_mig = dict(IDENTIDADE_PADRAO)
+                if row_id_meta:
+                    try:
+                        ident_mig.update(json.loads(row_id_meta["valor"]))
+                    except Exception:
+                        pass
+                antigos_sem_pid = conn.execute(
+                    "SELECT id, faa, clinica, data_hora FROM registros WHERE patient_id_pacs = ''"
+                ).fetchall()
+                for r_ant in antigos_sem_pid:
+                    pid_calc = formatar_patient_id_pacs(r_ant["faa"], r_ant["clinica"], r_ant["data_hora"], ident=ident_mig)
+                    conn.execute("UPDATE registros SET patient_id_pacs = ? WHERE id = ?", (pid_calc, r_ant["id"]))
             if not conn.execute("SELECT valor FROM meta WHERE chave = 'mwl_config'").fetchone():
                 conn.execute(
                     "INSERT INTO meta (chave, valor) VALUES ('mwl_config', ?)",
@@ -832,14 +848,16 @@ def serializar_registro(row: sqlite3.Row, ident: dict = None) -> dict:
     faa_val = row["faa"]
     cli_val = row["clinica"]
     dt_val = row["data_hora"]
-    return {
+    pid_gravado = str(row["patient_id_pacs"] or "").strip() if "patient_id_pacs" in chaves else ""
+    pid_final = pid_gravado if pid_gravado else formatar_patient_id_pacs(faa_val, cli_val, dt_val, ident=ident)
+    res = {
         "id": row["id"],
         "numero": row["numero"],
         "data_hora": dt_val,
         "data": iso_para_br(dt_val),
         "nome": row["nome"],
         "faa": faa_val,
-        "patient_id_pacs": formatar_patient_id_pacs(faa_val, cli_val, dt_val, ident=ident),
+        "patient_id_pacs": pid_final,
         "medico": row["medico"],
         "clinica": cli_val,
         "exames": row["exames"],
@@ -851,6 +869,9 @@ def serializar_registro(row: sqlite3.Row, ident: dict = None) -> dict:
         "status_exame": row["status_exame"] if "status_exame" in chaves else "NAO_INICIADO",
         "observacoes": row["observacoes"] if "observacoes" in chaves else "",
     }
+    if "excluido" in chaves:
+        res["excluido"] = bool(row["excluido"])
+    return res
 
 
 def registrar_evento_auditoria(
@@ -1073,7 +1094,7 @@ def buscar_registros_mwl(apenas_pendentes: bool = True) -> list:
             if apenas_pendentes:
                 rows = conn.execute(
                     """
-                    SELECT id, numero, data_hora, nome, faa, medico, clinica, exames, incidencias, tecnico,
+                    SELECT id, numero, data_hora, nome, faa, patient_id_pacs, medico, clinica, exames, incidencias, tecnico,
                            data_nascimento, sexo, mwl_status, status_exame
                     FROM registros
                     WHERE excluido = 0
@@ -1085,7 +1106,7 @@ def buscar_registros_mwl(apenas_pendentes: bool = True) -> list:
             else:
                 rows = conn.execute(
                     """
-                    SELECT id, numero, data_hora, nome, faa, medico, clinica, exames, incidencias, tecnico,
+                    SELECT id, numero, data_hora, nome, faa, patient_id_pacs, medico, clinica, exames, incidencias, tecnico,
                            data_nascimento, sexo, mwl_status, status_exame
                     FROM registros
                     WHERE excluido = 0
@@ -1354,11 +1375,30 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
                 return False
             return True
 
-    def _exigir_admin(self) -> bool:
+    def _admin_usando_senha_padrao(self) -> bool:
+        with DB_LOCK:
+            conn = abrir_conexao()
+            try:
+                row = conn.execute("SELECT valor FROM meta WHERE chave = 'admin_senha_padrao'").fetchone()
+            finally:
+                conn.close()
+        return bool(row and row["valor"] == "1")
+
+    def _exigir_admin(self, permitir_senha_padrao: bool = False) -> bool:
         if not self._eh_admin():
             self._enviar_json(
                 {"ok": False, "erro": "Acesso restrito ao administrador. Faça login na aba Admin."},
                 HTTPStatus.UNAUTHORIZED,
+            )
+            return False
+        if not permitir_senha_padrao and self._admin_usando_senha_padrao():
+            self._enviar_json(
+                {
+                    "ok": False,
+                    "erro": "Por segurança, altere a senha padrão (1234) antes de usar as funções administrativas.",
+                    "troca_senha_obrigatoria": True,
+                },
+                HTTPStatus.FORBIDDEN,
             )
             return False
         return True
@@ -1482,7 +1522,7 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
                     try:
                         rows = conn.execute(
                             """
-                            SELECT id, numero, data_hora, nome, faa, medico, clinica, exames, incidencias, tecnico,
+                            SELECT id, numero, data_hora, nome, faa, patient_id_pacs, medico, clinica, exames, incidencias, tecnico,
                                    data_nascimento, sexo, mwl_status, status_exame, observacoes
                             FROM registros
                             WHERE excluido = 0
@@ -1698,7 +1738,8 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
                     try:
                         rows = conn.execute(
                             """
-                            SELECT id, numero, data_hora, nome, faa, medico, clinica, exames, incidencias, tecnico
+                            SELECT id, numero, data_hora, nome, faa, patient_id_pacs, medico, clinica, exames, incidencias, tecnico,
+                                   data_nascimento, sexo, excluido
                             FROM registros
                             WHERE excluido = 0
                             ORDER BY substr(data_hora, 1, 7) ASC, numero ASC, id ASC
@@ -1752,7 +1793,8 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
                     try:
                         rows = conn.execute(
                             """
-                            SELECT id, numero, data_hora, nome, faa, medico, clinica, exames, incidencias, tecnico
+                            SELECT id, numero, data_hora, nome, faa, patient_id_pacs, medico, clinica, exames, incidencias, tecnico,
+                                   data_nascimento, sexo, excluido
                             FROM registros
                             WHERE excluido = 0
                             ORDER BY substr(data_hora, 1, 7) ASC, numero ASC, id ASC
@@ -2181,27 +2223,31 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
                     try:
                         rows = conn.execute(
                             """
-                            SELECT id, numero, data_hora, nome, faa, medico, clinica, exames, incidencias, tecnico
+                            SELECT id, numero, data_hora, nome, faa, patient_id_pacs, medico, clinica, exames, incidencias, tecnico,
+                                   data_nascimento, sexo, excluido
                             FROM registros
-                            WHERE excluido = 0 AND substr(data_hora, 1, 4) = ?
+                            WHERE substr(data_hora, 1, 4) = ?
                             ORDER BY substr(data_hora, 1, 7) ASC, numero ASC, id ASC
                             """,
                             (ano,),
                         ).fetchall()
-                        lista = [serializar_registro(r) for r in rows]
+                        ident = ler_identidade()
+                        lista = [serializar_registro(r, ident=ident) for r in rows]
                     finally:
                         conn.close()
 
                     if not lista:
-                        self._enviar_json({"ok": False, "erro": f"Nenhum registro ativo encontrado no ano {ano}."}, HTTPStatus.NOT_FOUND)
+                        self._enviar_json({"ok": False, "erro": f"Nenhum registro encontrado no ano {ano}."}, HTTPStatus.NOT_FOUND)
                         return
 
                     # 1. Backup completo .db antes de qualquer exclusão
                     bkp_db = criar_backup(manual=True)
 
-                    # 2. Salva ZIP anual formatado em data/arquivos/
+                    # 2. Salva ZIP anual formatado (incluindo excluídos marcados, data_nascimento e sexo) em data/arquivos/
                     ARQUIVOS_DIR.mkdir(parents=True, exist_ok=True)
-                    zip_bytes, nome_zip = gerar_pacote_anual_zip(lista, ano)
+                    zip_bytes, nome_zip = gerar_pacote_anual_zip(
+                        lista, ano, titulo=ident["titulo"], subtitulo=ident["subtitulo"]
+                    )
                     ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
                     caminho_zip = ARQUIVOS_DIR / f"Relatorios_Anual_{ano}_{ts}.zip"
                     caminho_zip.write_bytes(zip_bytes)
@@ -2446,31 +2492,33 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
                     )
                     return
 
+                ident_atual = ler_identidade()
                 with DB_LOCK:
                     conn = abrir_conexao()
                     try:
                         data_hora = agora_iso()
                         mes_iso = data_hora[:7]
                         numero = obter_proximo_numero(conn, mes_iso)
+                        pid_pacs = formatar_patient_id_pacs(faa, clinica, data_hora, ident=ident_atual)
                         cur = conn.execute(
                             """
-                            INSERT INTO registros (numero, data_hora, nome, faa, medico, clinica, exames, incidencias, tecnico, data_nascimento, sexo, mwl_status)
-                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDENTE')
+                            INSERT INTO registros (numero, data_hora, nome, faa, patient_id_pacs, medico, clinica, exames, incidencias, tecnico, data_nascimento, sexo, mwl_status)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDENTE')
                             """,
-                            (numero, data_hora, nome, faa, medico, clinica, exames, incidencias, tecnico, data_nascimento, sexo),
+                            (numero, data_hora, nome, faa, pid_pacs, medico, clinica, exames, incidencias, tecnico, data_nascimento, sexo),
                         )
                         novo_id = cur.lastrowid
                         registrar_evento_auditoria(
                             "REGISTRO_CRIADO",
                             registro_id=novo_id,
                             operador=self._identificar_ator(tecnico),
-                            detalhes=f"Nº {numero} · FAA {faa} · Exames: {exames}",
+                            detalhes=f"Nº {numero} · FAA {faa} · ID PACS {pid_pacs} · Exames: {exames}",
                             conn=conn,
                         )
                         conn.commit()
                         novo = conn.execute(
                             """
-                            SELECT id, numero, data_hora, nome, faa, medico, clinica, exames, incidencias, tecnico,
+                            SELECT id, numero, data_hora, nome, faa, patient_id_pacs, medico, clinica, exames, incidencias, tecnico,
                                    data_nascimento, sexo, mwl_status, status_exame, observacoes
                             FROM registros WHERE id = ?
                             """,
@@ -2545,7 +2593,7 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
                 return
 
             if rota == "/api/admin/senha":
-                if not self._exigir_admin():
+                if not self._exigir_admin(permitir_senha_padrao=True):
                     return
                 senha_atual = str(body.get("senha_atual", ""))
                 nova_senha = str(body.get("nova_senha", "")).strip()
@@ -2967,7 +3015,7 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
                         conn.commit()
                         atualizado = conn.execute(
                             """
-                            SELECT id, numero, data_hora, nome, faa, medico, clinica, exames, incidencias, tecnico,
+                            SELECT id, numero, data_hora, nome, faa, patient_id_pacs, medico, clinica, exames, incidencias, tecnico,
                                    data_nascimento, sexo, mwl_status, status_exame, observacoes
                             FROM registros WHERE id = ?
                             """,

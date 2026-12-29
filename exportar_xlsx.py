@@ -460,6 +460,7 @@ def _montar_aba_registros(regs: list) -> tuple:
     cabecalho = [
         ("Nº", 4), ("Data / Hora", 4), ("Paciente", 4), ("FAA", 4),
         ("Médico", 4), ("Clínica", 4), ("Exames", 4), ("Incid.", 4), ("Técnico", 4),
+        ("Nascimento", 4), ("Sexo", 4), ("Status", 4),
     ]
     linhas = [cabecalho]
     alturas = {1: 24}
@@ -471,6 +472,7 @@ def _montar_aba_registros(regs: list) -> tuple:
         s_cen = 8 if zebra else 6
         inc = int(r.get("incidencias") or 0)
         total_inc += inc
+        status_reg = "EXCLUÍDO" if r.get("excluido") else "ATIVO"
         linhas.append([
             (int(r.get("numero") or 0), s_cen),
             (r.get("data", ""), s_cen),
@@ -481,6 +483,9 @@ def _montar_aba_registros(regs: list) -> tuple:
             (r.get("exames", ""), s_esq),
             (inc, s_cen),
             (r.get("tecnico", ""), s_esq),
+            (str(r.get("data_nascimento", "") or ""), s_cen),
+            (str(r.get("sexo", "") or ""), s_cen),
+            (status_reg, s_cen),
         ])
         # Altura adaptativa se houver vários exames
         n_ex = len(str(r.get("exames", "")))
@@ -489,10 +494,11 @@ def _montar_aba_registros(regs: list) -> tuple:
     linhas.append([
         ("", 9), ("TOTAL", 10), (f"{len(regs)} atendimento(s)", 9), ("", 9),
         ("", 9), ("", 9), ("", 9), (total_inc, 10), ("", 9),
+        ("", 9), ("", 9), ("", 9),
     ])
     alturas[len(linhas)] = 22
 
-    larguras = [7, 19, 30, 11, 18, 13, 28, 8, 17]
+    larguras = [7, 19, 30, 11, 18, 13, 28, 8, 17, 12, 6, 11]
     xml = _construir_sheet_xml(
         linhas=linhas,
         larguras=larguras,

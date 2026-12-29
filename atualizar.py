@@ -471,16 +471,19 @@ def aplicar_atualizacao(versao_atual: str = None, criar_backup_fn=None) -> dict:
     if not zip_url:
         return {"ok": False, "erro": "URL de download da release não encontrada."}
 
-    # 1. Baixa checksum SHA-256 oficial (se disponível na Release)
-    sha_esperado = ""
-    if info.get("sha256_url"):
-        try:
-            sha_txt = _http_get(info["sha256_url"], timeout=15).decode("utf-8", errors="ignore")
-            sha_esperado = extrair_sha256_texto(sha_txt)
-            if not sha_esperado:
-                return {"ok": False, "erro": "Arquivo .sha256 da release está inválido ou vazio."}
-        except Exception as e:
-            return {"ok": False, "erro": f"Falha ao baixar arquivo .sha256 da release: {e}"}
+    # 1. Exige arquivo .sha256 oficial na Release (sem fallback inseguro para zipball)
+    if not info.get("sha256_url"):
+        return {
+            "ok": False,
+            "erro": "Atualização abortada: esta release não possui arquivo .sha256 oficial para verificação de integridade.",
+        }
+    try:
+        sha_txt = _http_get(info["sha256_url"], timeout=15).decode("utf-8", errors="ignore")
+        sha_esperado = extrair_sha256_texto(sha_txt)
+        if not sha_esperado:
+            return {"ok": False, "erro": "Arquivo .sha256 da release está inválido ou vazio. Atualização abortada."}
+    except Exception as e:
+        return {"ok": False, "erro": f"Falha ao baixar arquivo .sha256 da release: {e}"}
 
     # 2. Download do ZIP da release
     try:
@@ -490,9 +493,11 @@ def aplicar_atualizacao(versao_atual: str = None, criar_backup_fn=None) -> dict:
 
     # 3. Backup preventivo obrigatório do SQLite na pasta dedicada data/backups/pre-update/
     backup_nome = ""
+    bkp_path_verif = None
     if criar_backup_fn is not None:
         bkp = criar_backup_fn(info["versao_atual"], info["versao_remota"])
         if isinstance(bkp, Path):
+            bkp_path_verif = bkp
             backup_nome = f"pre-update/{bkp.name}" if bkp.parent.name == "pre-update" else bkp.name
         else:
             backup_nome = str(bkp or "")
@@ -502,7 +507,15 @@ def aplicar_atualizacao(versao_atual: str = None, criar_backup_fn=None) -> dict:
             versao_nova=info["versao_remota"],
         )
         if bkp_pre is not None:
+            bkp_path_verif = bkp_pre
             backup_nome = f"pre-update/{bkp_pre.name}"
+
+    if DB_PATH.is_file():
+        if bkp_path_verif is None or not verificar_integridade_sqlite(bkp_path_verif):
+            return {
+                "ok": False,
+                "erro": "Atualização abortada: não foi possível criar e validar o backup preventivo do banco de dados.",
+            }
 
     # 4. Validação SHA-256 + aplicação delta atômica
     res_zip = aplicar_pacote_zip(zip_bytes, base_dir=BASE_DIR, sha256_esperado=sha_esperado)

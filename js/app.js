@@ -201,6 +201,9 @@ function atualizarTelaAdmin() {
   dicaSenhaPadrao.style.display = adminSenhaPadrao ? 'block' : 'none';
   if (!adminAutenticado) {
     formTrocarSenha.style.display = 'none';
+  } else if (adminSenhaPadrao) {
+    formTrocarSenha.style.display = 'grid';
+    mostrarMsg('Por segurança, altere a senha padrão (1234) antes de usar as funções administrativas.', 'erro');
   }
 }
 
@@ -1167,9 +1170,11 @@ formAdminLogin.addEventListener('submit', async (e) => {
     adminSenhaInput.value = '';
     adminSenhaPadrao = !!res.senha_padrao;
     definirAdminSessao(res.token, true);
-    await recarregarCadastros();
-    await recarregarRegistros();
-    mostrarMsg('Login de administrador realizado.', 'ok');
+    if (!adminSenhaPadrao) {
+      await recarregarCadastros();
+      await recarregarRegistros();
+      mostrarMsg('Login de administrador realizado.', 'ok');
+    }
   } catch (err) {
     mostrarMsg(err.message, 'erro');
   }
@@ -1202,7 +1207,9 @@ formTrocarSenha.addEventListener('submit', async (e) => {
     formTrocarSenha.style.display = 'none';
     adminSenhaPadrao = false;
     atualizarTelaAdmin();
-    mostrarMsg('Senha de administrador alterada com sucesso.', 'ok');
+    await recarregarCadastros();
+    await recarregarRegistros();
+    mostrarMsg('Senha de administrador alterada com sucesso. Painel liberado!', 'ok');
   } catch (err) {
     mostrarMsg(err.message, 'erro');
   }

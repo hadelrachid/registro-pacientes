@@ -285,15 +285,18 @@ class MiniRisService:
         self._log_eventos = collections.deque(maxlen=25)
 
     def _obter_equipamentos(self, cfg: dict) -> list:
-        """Retorna lista de equipamentos DICOM ativos (via callback do banco ou fallback legado)."""
+        """
+        Retorna lista de equipamentos DICOM ativos.
+        Quando buscar_equipamentos_fn está configurada (banco SQLite ativo), NUNCA cai no fallback
+        legado perfil_cr/perfil_dr — se estiver vazia ou der erro, retorna [] (fail-closed).
+        """
         if callable(self._buscar_equipamentos_fn):
             try:
                 lista = self._buscar_equipamentos_fn(incluir_inativos=False)
-                if isinstance(lista, list) and len(lista) > 0:
-                    return lista
+                return lista if isinstance(lista, list) else []
             except Exception:
-                pass
-        # Fallback retrocompatível para perfis legados (perfil_cr / perfil_dr)
+                return []
+        # Fallback apenas quando instanciado sem banco (testes unitários isolados)
         fallback = []
         for chave, nome_def in (("perfil_cr", "perfil_cr"), ("perfil_dr", "perfil_dr")):
             p = cfg.get(chave) or {}
@@ -342,9 +345,8 @@ class MiniRisService:
             label = str(eq.get("nome") or eq.get("calling_aet") or "equipamento")
 
             if restrito:
-                if p_caet and c_aet == p_caet:
-                    if not p_ip or (ip and ip == p_ip):
-                        return label, eq
+                if p_caet and c_aet == p_caet and p_ip and ip and ip == p_ip:
+                    return label, eq
             else:
                 if p_caet and c_aet == p_caet and (not p_ip or not ip or ip == p_ip):
                     return label, eq
