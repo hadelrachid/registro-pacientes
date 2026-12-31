@@ -1181,6 +1181,81 @@ class TestSistemaRadiologia(unittest.TestCase):
             finally:
                 conn_imp.close()
 
+    # 14. Backup diário incremental por janela de 15 minutos, PRAGMA quick_check e concorrência
+    def test_14_backup_diario_janela_15min(self):
+        import concurrent.futures
+        import os as _os
+        import sqlite3
+        import time as _time
+
+        t0 = _time.time()
+        # Garante limpeza de backup do dia no ambiente de testes para medir do zero
+        hoje = servidor.datetime.datetime.fromtimestamp(t0).strftime("%Y-%m-%d")
+        arq_bkp = servidor.BACKUP_DIR / f"radiologia_{hoje}.db"
+        if arq_bkp.exists():
+            arq_bkp.unlink()
+
+        # 1. Primeiro backup do dia é criado imediatamente
+        b1 = servidor.garantir_backup_diario(agora_ts=t0)
+        self.assertEqual(b1, arq_bkp)
+        self.assertTrue(arq_bkp.is_file())
+        self.assertTrue(servidor.verificar_integridade_sqlite(arq_bkp))
+
+        # Insere novo registro no banco após o 1º backup
+        st, _, _ = self._req("/api/registros", "POST", {
+            "nome": "PACIENTE POS BACKUP 15MIN", "faa": "901", "medico": "DR TESTE",
+            "clinica": "ADULTO", "exames": "TORAX PA", "incidencias": 1, "tecnico": "RACHID",
+        })
+        self.assertEqual(st, 201)
+
+        # 2. Antes dos 15 minutos (ex: +5 min), NÃO regenera o backup diário
+        _os.utime(arq_bkp, (t0, t0))
+        mtime_antes = arq_bkp.stat().st_mtime
+        servidor.garantir_backup_diario(agora_ts=t0 + 300)
+        self.assertEqual(arq_bkp.stat().st_mtime, mtime_antes)
+        c_old = sqlite3.connect(str(arq_bkp))
+        try:
+            achou_antes = c_old.execute(
+                "SELECT COUNT(*) FROM registros WHERE nome = 'PACIENTE POS BACKUP 15MIN'"
+            ).fetchone()[0]
+        finally:
+            c_old.close()
+        self.assertEqual(achou_antes, 0)
+
+        # 3. Após >= 15 minutos (+901s), atualiza atomicamente incorporando o novo registro
+        servidor.garantir_backup_diario(agora_ts=t0 + 901)
+        c_new = sqlite3.connect(str(arq_bkp))
+        try:
+            achou_depois = c_new.execute(
+                "SELECT COUNT(*) FROM registros WHERE nome = 'PACIENTE POS BACKUP 15MIN'"
+            ).fetchone()[0]
+            chk = c_new.execute("PRAGMA quick_check").fetchone()[0]
+        finally:
+            c_new.close()
+        self.assertEqual(achou_depois, 1)
+        self.assertEqual(str(chk).lower(), "ok")
+
+        # 4. Backup temporário inválido (falha no PRAGMA quick_check) NÃO substitui o backup válido
+        bytes_validos = arq_bkp.read_bytes()
+        _os.utime(arq_bkp, (t0, t0))
+        orig_verif = servidor.verificar_integridade_sqlite
+        try:
+            servidor.verificar_integridade_sqlite = lambda p: False
+            res_fail = servidor.garantir_backup_diario(agora_ts=t0 + 2000)
+            self.assertEqual(res_fail, arq_bkp)
+            self.assertEqual(arq_bkp.read_bytes(), bytes_validos)
+        finally:
+            servidor.verificar_integridade_sqlite = orig_verif
+
+        # 5. Duas solicitações concorrentes de atualização não corrompem o backup
+        _os.utime(arq_bkp, (t0, t0))
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            f1 = pool.submit(servidor.garantir_backup_diario, t0 + 3000)
+            f2 = pool.submit(servidor.garantir_backup_diario, t0 + 3000)
+            self.assertEqual(f1.result(), arq_bkp)
+            self.assertEqual(f2.result(), arq_bkp)
+        self.assertTrue(servidor.verificar_integridade_sqlite(arq_bkp))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -63,7 +63,7 @@ LOGO_CUSTOM_PATH = DATA_DIR / "logo_custom.png"
 LOGO_PADRAO_PATH = BASE_DIR / "img" / "logo.png"
 EXCEL_ORIGEM = DATA_DIR / "REGISTRO DE PACIENTES.xlsx"
 
-APP_VERSION = "v1.6.2"
+APP_VERSION = "v1.6.3"
 IDENTIDADE_PADRAO = {
     "titulo": "UPA 24 H - Eugênio de Melo",
     "subtitulo": "Prefeitura de São José dos Campos/SP",
@@ -79,6 +79,7 @@ PLANTAO_CONFIG_PADRAO = {
 }
 MAX_BACKUPS_DIARIOS = 30
 MAX_BACKUPS_MANUAIS = 20
+BACKUP_DIARIO_INTERVALO_SEG = 15 * 60  # 15 minutos
 MAX_JSON_BYTES = 2 * 1024 * 1024  # 2 MB
 ADMIN_TOKEN_TTL_SEG = 8 * 3600    # 8 horas (1 plantão)
 LOGIN_MAX_FALHAS = 5
@@ -742,40 +743,66 @@ def _limpar_backups_antigos() -> None:
             pass
 
 
-def criar_backup(manual: bool = False) -> Path:
-    """Cria cópia íntegra do banco usando VACUUM INTO (seguro mesmo com o banco aberto)."""
+def criar_backup(manual: bool = False, data_ref: str = None) -> Path:
+    """Cria cópia íntegra do banco usando VACUUM INTO, valida com PRAGMA quick_check e substitui atomicamente."""
     with DB_LOCK:
         BACKUP_DIR.mkdir(parents=True, exist_ok=True)
         agora = datetime.datetime.now()
         if manual:
             nome = f"radiologia_manual_{agora.strftime('%Y-%m-%d_%H-%M-%S')}.db"
         else:
-            nome = f"radiologia_{agora.strftime('%Y-%m-%d')}.db"
+            dia = data_ref or agora.strftime("%Y-%m-%d")
+            nome = f"radiologia_{dia}.db"
 
         destino = BACKUP_DIR / nome
-        tmp_destino = BACKUP_DIR / (nome + ".tmp")
-        if tmp_destino.exists():
-            tmp_destino.unlink()
-
-        conn = abrir_conexao()
+        tmp_destino = BACKUP_DIR / f"{nome}.{secrets.token_hex(4)}.tmp"
         try:
-            # VACUUM INTO cria uma cópia autocontida e íntegra (sem precisar dos arquivos -wal/-shm)
-            sql_path = str(tmp_destino).replace("'", "''")
-            conn.execute(f"VACUUM INTO '{sql_path}'")
-        finally:
-            conn.close()
+            conn = abrir_conexao()
+            try:
+                # VACUUM INTO cria uma cópia autocontida e íntegra (incluindo transações no -wal)
+                sql_path = str(tmp_destino).replace("'", "''")
+                conn.execute(f"VACUUM INTO '{sql_path}'")
+            finally:
+                conn.close()
 
-        os.replace(str(tmp_destino), str(destino))
-        _limpar_backups_antigos()
-        return destino
+            if not verificar_integridade_sqlite(tmp_destino):
+                raise RuntimeError("Backup temporário falhou na verificação de integridade (PRAGMA quick_check).")
+
+            os.replace(str(tmp_destino), str(destino))
+            _limpar_backups_antigos()
+            return destino
+        except Exception:
+            if tmp_destino.exists():
+                try:
+                    tmp_destino.unlink()
+                except OSError:
+                    pass
+            raise
 
 
-def garantir_backup_diario() -> Path:
-    hoje = datetime.datetime.now().strftime("%Y-%m-%d")
-    destino = BACKUP_DIR / f"radiologia_{hoje}.db"
-    if not destino.exists():
-        return criar_backup(manual=False)
-    return destino
+def garantir_backup_diario(agora_ts: float = None, intervalo_seg: int = BACKUP_DIARIO_INTERVALO_SEG) -> Path:
+    """
+    Garante o backup diário em data/backups/radiologia_AAAA-MM-DD.db:
+    - Cria imediatamente se ainda não existir hoje.
+    - Atualiza atomicamente após >= 15 minutos (validando PRAGMA quick_check antes de substituir).
+    - Em caso de falha na atualização, preserva integralmente o último backup válido.
+    """
+    with DB_LOCK:
+        ts_atual = time.time() if agora_ts is None else float(agora_ts)
+        hoje = datetime.datetime.fromtimestamp(ts_atual).strftime("%Y-%m-%d")
+        destino = BACKUP_DIR / f"radiologia_{hoje}.db"
+        if destino.exists():
+            idade = ts_atual - destino.stat().st_mtime
+            if idade < intervalo_seg:
+                return destino
+        try:
+            return criar_backup(manual=False, data_ref=hoje)
+        except Exception as exc:
+            sys.stderr.write(f"[AVISO BACKUP DIÁRIO] Falha ao atualizar {destino.name}: {exc}\n")
+            sys.stderr.flush()
+            if destino.exists():
+                return destino
+            raise
 
 
 def listar_info_backups() -> dict:
