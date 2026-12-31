@@ -42,7 +42,19 @@ Mantivemos a arquitetura intencionalmente enxuta para facilitar a manutenção e
 | **Mini-RIS / DICOM** | **pydicom** + **pynetdicom** (100% Python puro) | Servidor **DICOM MWL SCP** (`C-ECHO` + `C-FIND`) compatível com **Vieworks VXvue (DR)** e **Agfa CR 15-X (NX)**. |
 | **Exportação Excel** | Gerador **OpenXML (`.xlsx`) puro em Python** | Planilhas já formatadas para impressão A4 (paisagem/retrato, cabeçalho repetido, bordas e 8 abas). |
 | **Frontend** | **HTML5, CSS3 e Vanilla JavaScript** + **Chart.js** | Zero etapa de build (`npm`/`webpack`), carregamento instantâneo e 3 temas (Claro, Noturno e Dark). |
-| **Qualidade (CI)** | **Python `unittest`** + **GitHub Actions** | Testes automatizados em **Windows** e **Ubuntu** cobrindo API, SQLite, Excel, ZIP e DICOM MWL real. |
+| **Qualidade (CI)** | **Python `unittest`** + **GitHub Actions** | **14 suítes automatizadas** em **Windows** e **Ubuntu** cobrindo API, SQLite, backups, segurança, Excel, ZIP, SHA-256 e DICOM MWL real. |
+
+---
+
+## Arquitetura Pragmática & Princípios SOLID
+
+Em vez de criar dezenas de camadas abstratas difíceis de manter em ambiente hospitalar restrito, aplicamos **SOLID na medida certa** para manter o projeto enxuto (~350 KB de código próprio), portátil e fácil de evoluir:
+
+* **Responsabilidade Única (S):** cada motor crítico vive no seu próprio módulo — `dicom_mwl.py` (DICOM MWL SCP), `exportar_xlsx.py` (gerador OpenXML/ZIP), `atualizar.py` (Auto-Updater SHA-256 + backup/restore), `simulador_console.py` (simulador DR/CR) e `servidor.py` (API HTTP + SQLite + autenticação).
+* **Aberto/Fechado (O):** novos equipamentos, fabricantes e modalidades (`DX`, `CR`, `DR`, `CT`, `MR`, `US`, `MG`, `RF`, `OT`) são adicionados diretamente pelo painel Admin na tabela `equipamentos_dicom`, sem alterar uma linha do motor DICOM.
+* **Inversão de Dependência (D):** `MiniRisService` não importa nem conhece o SQLite — recebe apenas callbacks injetados (`buscar_registros_fn`, `buscar_codigos_fn`, `buscar_equipamentos_fn`), facilitando testes isolados e futura migração para banco central se necessário.
+* **Por que SQLite WAL em vez de MySQL?** Zero instalação (roda até de pendrive sem XAMPP ou serviço de banco), backup atômico em arquivo único (`VACUUM INTO`), altíssima confiabilidade contra quedas de energia e desempenho com folga para o volume de qualquer UPA ou clínica.
+* **Conexão em rede sem complicação:** funciona tanto local (`127.0.0.1`) quanto em rede (`0.0.0.0`, liberando a porta **TCP `4006`** no firewall) usando apenas **IP + Porta + AE Title** — **não exige endereço MAC** (MAC só é usado opcionalmente pela TI se quiser fixar o IP via reserva de DHCP no roteador).
 
 ---
 
@@ -60,7 +72,7 @@ Mantivemos a arquitetura intencionalmente enxuta para facilitar a manutenção e
 * **Separação de Status MWL × Status de Execução:** controle independente entre fila Worklist (`⏳ MWL` / `✅ MWL`) e execução do exame (`Não iniciado`, `Em andamento`, `Realizado`, `Cancelado`).
 * **Histórico de Auditoria (`registro_eventos`):** trilha imutável registrando criações, edições, exclusões lógicas e mudanças de status, consultável na aba Admin.
 * **Padronização automática em MAIÚSCULO** no formulário e na API (incluindo acentuação).
-* **Resiliência de dados:** backups automáticos diários em `data/backups/` (retenção de 30 dias), backup manual e download do `.db`.
+* **Resiliência de dados (`v1.6.3`):** backup diário automático atualizado **a cada 15 minutos** após novas gravações (`VACUUM INTO` em arquivo temporário + validação `PRAGMA quick_check` + substituição atômica, retenção de 30 dias), backup dedicado pré-atualização (`data/backups/pre-update/` com SHA-256), migração automática ao restaurar backups antigos sem precisar reiniciar e bloqueio seguro caso o banco esteja corrompido sem backup íntegro.
 
 ### 3. Mini-RIS — Servidor DICOM Modality Worklist (MWL) Genérico & Simulador
 * Servidor **DICOM MWL** embarcado e **agnóstico a fabricante** rodando em paralelo ao servidor web (`127.0.0.1:4006` local ou `0.0.0.0` em rede local, com detecção automática do IP real da máquina).
@@ -86,7 +98,7 @@ Para proteger os **dados sensíveis de saúde dos pacientes** (nome completo, FA
   * **Agenda (autenticação humana por plantão):** técnicos (`TECNICO`) e recepção (`RECEPCAO`) fazem login **uma única vez no início do plantão** (sessão configurável de **6h, 8h, 12h ou 24h**, sem pedir senha a cada paciente). O nome do técnico logado é pré-preenchido automaticamente nos registros e gravado na trilha imutável de auditoria (`registro_eventos`).
   * **Equipamentos CR/DR (identificação técnica DICOM):** o **Agfa CR 15-X** e o **Vieworks VXvue** continuam consultando a Worklist DICOM automaticamente via **Calling AE Title / Modo Restrito**, sem nunca exigir senha humana.
 * **Acessibilidade nos campos de senha (`v1.3.1`):** todos os campos de senha possuem botão **olhinho (`👁️` / `🙈`)** para visualizar o que foi digitado e **alerta automático de `CAPS LOCK`**, evitando bloqueios acidentais durante plantões corridos.
-* **Proteção contra acesso indevido (`v1.3.2`):** quando o Login de Plantão está ativado, todas as rotas de leitura (`GET /api/registros`), exportação (`Excel`/`ZIP`) e backup ficam protegidas por sessão autenticada (e o download completo do `.db` fica restrito ao Administrador). Senhas usam hash seguro (`PBKDF2-HMAC-SHA256`), bloqueio temporário após 5 tentativas inválidas (`HTTP 429`), revogação instantânea de sessão ao trocar PIN/desativar operador e **trilha de auditoria protegida por triggers imutáveis no SQLite**.
+* **Proteção contra acesso indevido (`v1.6.1`):** troca obrigatória da senha inicial `1234` no primeiro acesso ao Admin; validação de `Host`, `Origin` e `Content-Type: application/json` contra CSRF/DNS Rebinding; Modo Restrito DICOM *fail-closed* exigindo **Calling AE Title + IP cadastrado**; e, quando o Login de Plantão está ativado, todas as rotas de leitura (`GET /api/registros`), exportação (`Excel`/`ZIP`) e backup exigem sessão autenticada (com download do `.db` restrito ao Administrador). Senhas usam `PBKDF2-HMAC-SHA256`, bloqueio após 5 falhas (`HTTP 429`) e **trilha de auditoria protegida por triggers imutáveis no SQLite**.
 
 ---
 
