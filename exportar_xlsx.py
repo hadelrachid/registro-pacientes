@@ -465,14 +465,21 @@ def _montar_aba_registros(regs: list) -> tuple:
     linhas = [cabecalho]
     alturas = {1: 24}
     total_inc = 0
+    qtd_ativos = 0
+    qtd_excluidos = 0
 
     for idx, r in enumerate(regs):
         zebra = idx % 2 == 1
         s_esq = 7 if zebra else 5
         s_cen = 8 if zebra else 6
         inc = int(r.get("incidencias") or 0)
-        total_inc += inc
-        status_reg = "EXCLUÍDO" if r.get("excluido") else "ATIVO"
+        eh_exc = bool(r.get("excluido"))
+        if eh_exc:
+            qtd_excluidos += 1
+        else:
+            qtd_ativos += 1
+            total_inc += inc
+        status_reg = "EXCLUÍDO" if eh_exc else "ATIVO"
         linhas.append([
             (int(r.get("numero") or 0), s_cen),
             (r.get("data", ""), s_cen),
@@ -491,8 +498,9 @@ def _montar_aba_registros(regs: list) -> tuple:
         n_ex = len(str(r.get("exames", "")))
         alturas[idx + 2] = 30 if n_ex > 34 else 20
 
+    resumo_tot = f"{qtd_ativos} atendimento(s)" + (f" ({qtd_excluidos} excluído(s))" if qtd_excluidos else "")
     linhas.append([
-        ("", 9), ("TOTAL", 10), (f"{len(regs)} atendimento(s)", 9), ("", 9),
+        ("", 9), ("TOTAL", 10), (resumo_tot, 9), ("", 9),
         ("", 9), ("", 9), ("", 9), (total_inc, 10), ("", 9),
         ("", 9), ("", 9), ("", 9),
     ])
@@ -521,12 +529,15 @@ def gerar_relatorio_xlsx(
     Gera o arquivo .xlsx completo em memória (bytes) formatado para impressão.
     Retorna (bytes_xlsx, nome_arquivo).
     """
+    # Estatísticas contabilizam exclusivamente registros ATIVOS (excluídos ficam só no histórico)
+    ativos = [r for r in registros if not r.get("excluido")]
+
     por_tecnico = {}
     por_clinica = {}
     por_exame = {}
     total_incid = 0
 
-    for r in registros:
+    for r in ativos:
         t = str(r.get("tecnico") or "").strip() or "(sem técnico)"
         c = str(r.get("clinica") or "").strip() or "(sem clínica)"
         exames_lista = _separar_exames(r.get("exames", ""))
@@ -547,7 +558,7 @@ def gerar_relatorio_xlsx(
             por_exame[ex]["qtd"] += 1
             por_exame[ex]["incid"] += inc_por_exame
 
-    total_atend = len(registros)
+    total_atend = len(ativos)
     media_incid = round(total_incid / total_atend, 2) if total_atend else 0
     referencia = mes or "Todos os meses"
     gerado_em = datetime.datetime.now().strftime("%d/%m/%Y %H:%M:%S")
@@ -580,9 +591,9 @@ def gerar_relatorio_xlsx(
 
     abas = [
         ("Resumo", xml_resumo, False),
-        ("Dia da Semana", *_montar_aba_dia_semana(registros)),
-        ("Rendimento Diário", *_montar_aba_rendimento_diario(registros)),
-        ("Técnico x Exame", *_montar_aba_matriz_tecnico_exame(registros)),
+        ("Dia da Semana", *_montar_aba_dia_semana(ativos)),
+        ("Rendimento Diário", *_montar_aba_rendimento_diario(ativos)),
+        ("Técnico x Exame", *_montar_aba_matriz_tecnico_exame(ativos)),
         ("Por Técnico", *_montar_aba_agrupamento("Técnico", por_tecnico)),
         ("Por Clínica", *_montar_aba_agrupamento("Clínica", por_clinica)),
         ("Por Exame", *_montar_aba_agrupamento("Exame", por_exame)),

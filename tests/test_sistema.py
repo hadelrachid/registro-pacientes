@@ -1035,6 +1035,152 @@ class TestSistemaRadiologia(unittest.TestCase):
         finally:
             atualizar.verificar_atualizacao = orig_verif
 
+    # 13. Correções cirúrgicas v1.6.2: restauração com migração, correção de FAA, estatísticas sem excluídos e import Excel
+    def test_13_correcoes_v162(self):
+        import sqlite3
+        from exportar_xlsx import gerar_relatorio_xlsx
+        token_adm = self._login_admin()
+
+        # Restaura sigla para EM
+        self._req(
+            "/api/admin/identidade", "PUT",
+            {"titulo": "UPA Eugênio", "pacs_id_ativo": True, "pacs_id_sigla": "EM", "pacs_id_incluir_clinica": True, "pacs_id_incluir_data": True},
+            token=token_adm,
+        )
+
+        # 1. Corrigir FAA recalcula patient_id_pacs preservando data original e registra na auditoria
+        st, _, raw = self._req("/api/registros", "POST", {
+            "nome": "PACIENTE FAA EDIT", "faa": "100", "medico": "DR TESTE",
+            "clinica": "ADULTO", "exames": "TORAX PA", "incidencias": 1, "tecnico": "RACHID",
+        })
+        self.assertEqual(st, 201)
+        reg = json.loads(raw.decode())["registro"]
+        data_orig = reg["patient_id_pacs"].split("/", 1)[1]
+        self.assertEqual(reg["patient_id_pacs"], f"EM A100/{data_orig}")
+
+        # Muda FAA 100 -> 101
+        st, _, raw = self._req(f"/api/registros/{reg['id']}", "PUT", {
+            "nome": "PACIENTE FAA EDIT", "faa": "101", "medico": "DR TESTE",
+            "clinica": "ADULTO", "exames": "TORAX PA", "incidencias": 1, "tecnico": "RACHID",
+        })
+        self.assertEqual(st, 200)
+        reg_novo = json.loads(raw.decode())["registro"]
+        self.assertEqual(reg_novo["patient_id_pacs"], f"EM A101/{data_orig}")
+
+        st, _, raw = self._req("/api/admin/auditoria?limit=10", token=token_adm)
+        evs = json.loads(raw.decode())["eventos"]
+        self.assertTrue(any(
+            e["acao"] == "REGISTRO_EDITADO"
+            and f"EM A100/{data_orig}" in e["detalhes"]
+            and f"EM A101/{data_orig}" in e["detalhes"]
+            for e in evs
+        ))
+
+        # 2. Estatísticas do Excel/ZIP NÃO contam excluídos, mas a aba Todos os Registros lista ambos
+        regs_mix = [
+            {"numero": 1, "data": "29/12/2026 10:00:00", "nome": "ATIVO 1", "faa": "10", "medico": "DR A", "clinica": "ADULTO", "exames": "TORAX PA", "incidencias": 2, "tecnico": "RACHID", "excluido": False},
+            {"numero": 2, "data": "29/12/2026 10:05:00", "nome": "EXCLUIDO 1", "faa": "11", "medico": "DR A", "clinica": "ADULTO", "exames": "BACIA", "incidencias": 3, "tecnico": "RACHID", "excluido": True},
+        ]
+        xlsx_bytes, _ = gerar_relatorio_xlsx(regs_mix)
+        abas = servidor.ler_xlsx(io.BytesIO(xlsx_bytes))
+        resumo_linhas = abas["Resumo"]
+        mapa_resumo = {str(l[0]): str(l[1]) for l in resumo_linhas if len(l) >= 2}
+        self.assertEqual(mapa_resumo.get("Total de atendimentos"), "1")
+        self.assertEqual(mapa_resumo.get("Total de incidências"), "2")
+        txt_todos = "\n".join(" ".join(str(c) for c in row) for row in abas["Todos os Registros"])
+        self.assertIn("ATIVO 1", txt_todos)
+        self.assertIn("EXCLUIDO 1", txt_todos)
+        self.assertIn("EXCLUÍDO", txt_todos)
+
+        # 3. Restauração de backup antigo (sem coluna patient_id_pacs) aplica migrações sem reiniciar
+        pasta_pre = servidor.BACKUP_DIR / "pre-update"
+        pasta_pre.mkdir(parents=True, exist_ok=True)
+        bkp_antigo = pasta_pre / "radiologia_pre_update_v1.4.0_para_v1.6.2_2026-01-01_00-00-00.db"
+        conn_old = sqlite3.connect(str(bkp_antigo))
+        conn_old.executescript(
+            """
+            CREATE TABLE registros (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                numero INTEGER NOT NULL,
+                data_hora TEXT NOT NULL,
+                nome TEXT NOT NULL,
+                faa TEXT NOT NULL,
+                medico TEXT NOT NULL,
+                clinica TEXT NOT NULL,
+                exames TEXT NOT NULL,
+                incidencias INTEGER NOT NULL DEFAULT 1,
+                tecnico TEXT NOT NULL,
+                criado_em TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+                atualizado_em TEXT,
+                excluido INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE cadastros (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                tipo TEXT NOT NULL,
+                nome TEXT NOT NULL,
+                ativo INTEGER NOT NULL DEFAULT 1
+            );
+            CREATE TABLE meta (chave TEXT PRIMARY KEY, valor TEXT NOT NULL);
+            INSERT INTO registros (numero, data_hora, nome, faa, medico, clinica, exames, incidencias, tecnico)
+            VALUES (1, '2026-01-15 08:30:00', 'LEGADO BACKUP', '555', 'DR ANTIGO', 'ADULTO', 'TORAX PA', 1, 'RACHID');
+            """
+        )
+        # Mantém a senha admin atual no backup para o token continuar válido após restaurar
+        conn_cur = servidor.abrir_conexao()
+        try:
+            for ch in ("admin_senha_hash", "admin_senha_padrao"):
+                r_m = conn_cur.execute("SELECT valor FROM meta WHERE chave = ?", (ch,)).fetchone()
+                if r_m:
+                    conn_old.execute("INSERT OR REPLACE INTO meta (chave, valor) VALUES (?, ?)", (ch, r_m["valor"]))
+        finally:
+            conn_cur.close()
+        conn_old.commit()
+        conn_old.close()
+
+        st, _, raw = self._req(
+            "/api/admin/backups/restaurar", "POST", {"arquivo": bkp_antigo.name}, token=token_adm
+        )
+        self.assertEqual(st, 200)
+        self.assertTrue(json.loads(raw.decode())["ok"])
+
+        # Sem reiniciar, GET /api/registros e buscar_registros_mwl() devem funcionar com patient_id_pacs migrado!
+        st, _, raw = self._req("/api/registros")
+        self.assertEqual(st, 200)
+        regs_rest = json.loads(raw.decode())["registros"]
+        self.assertEqual(len(regs_rest), 1)
+        self.assertEqual(regs_rest[0]["nome"], "LEGADO BACKUP")
+        self.assertEqual(regs_rest[0]["patient_id_pacs"], "EM A555/15/01/2026")
+        self.assertEqual(len(servidor.buscar_registros_mwl(True)), 1)
+
+        # 4. Importação inicial do Excel grava patient_id_pacs na inserção (e preserva se já tiver '/')
+        with tempfile.TemporaryDirectory(prefix="imp_xlsx_") as td_imp:
+            xlsx_imp_bytes, _ = gerar_relatorio_xlsx([
+                {"numero": 1, "data": "20/02/2026 09:00:00", "nome": "EXCEL PAC 1", "faa": "777", "medico": "DR A", "clinica": "PEDIATRIA", "exames": "TORAX AP", "incidencias": 1, "tecnico": "RACHID"},
+                {"numero": 2, "data": "20/02/2026 09:10:00", "nome": "EXCEL PAC 2", "faa": "EM A888/20/02/2026", "medico": "DR A", "clinica": "ADULTO", "exames": "BACIA", "incidencias": 1, "tecnico": "RACHID"},
+            ])
+            # Re-empacota renomeando a aba para "Registro" como na planilha original
+            import zipfile as _zf
+            from pathlib import Path as _P
+            arq_orig = _P(td_imp) / "origem.xlsx"
+            with _zf.ZipFile(io.BytesIO(xlsx_imp_bytes), "r") as zin, _zf.ZipFile(arq_orig, "w") as zout:
+                for item in zin.infolist():
+                    data_i = zin.read(item.filename)
+                    if item.filename == "xl/workbook.xml":
+                        data_i = data_i.replace(b'name="Todos os Registros"', b'name="Registro"')
+                    zout.writestr(item, data_i)
+            conn_imp = servidor.abrir_conexao()
+            try:
+                qtd_imp = servidor.importar_excel_para_banco(conn_imp, arq_orig)
+                conn_imp.commit()
+                self.assertEqual(qtd_imp, 2)
+                rows_imp = conn_imp.execute(
+                    "SELECT nome, patient_id_pacs FROM registros WHERE nome LIKE 'EXCEL PAC %' ORDER BY nome"
+                ).fetchall()
+                self.assertEqual(rows_imp[0]["patient_id_pacs"], "EM P777/20/02/2026")
+                self.assertEqual(rows_imp[1]["patient_id_pacs"], "EM A888/20/02/2026")
+            finally:
+                conn_imp.close()
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

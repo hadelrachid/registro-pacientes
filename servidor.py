@@ -63,7 +63,7 @@ LOGO_CUSTOM_PATH = DATA_DIR / "logo_custom.png"
 LOGO_PADRAO_PATH = BASE_DIR / "img" / "logo.png"
 EXCEL_ORIGEM = DATA_DIR / "REGISTRO DE PACIENTES.xlsx"
 
-APP_VERSION = "v1.6.1"
+APP_VERSION = "v1.6.2"
 IDENTIDADE_PADRAO = {
     "titulo": "UPA 24 H - Eugênio de Melo",
     "subtitulo": "Prefeitura de São José dos Campos/SP",
@@ -674,6 +674,13 @@ def importar_excel_para_banco(conn: sqlite3.Connection, caminho_xlsx: Path) -> i
                 )
 
     linhas_reg = abas_norm.get("registro", [])
+    row_id_meta = conn.execute("SELECT valor FROM meta WHERE chave = 'identidade'").fetchone()
+    ident_imp = dict(IDENTIDADE_PADRAO)
+    if row_id_meta:
+        try:
+            ident_imp.update(json.loads(row_id_meta["valor"]))
+        except Exception:
+            pass
     inseridos = 0
     for linha in linhas_reg[1:]:
         if not linha or str(linha[0]).strip() == "":
@@ -699,12 +706,13 @@ def importar_excel_para_banco(conn: sqlite3.Connection, caminho_xlsx: Path) -> i
         if not nome and not faa:
             continue
 
+        pid_pacs = formatar_patient_id_pacs(faa, clinica, data_iso, ident=ident_imp)
         conn.execute(
             """
-            INSERT INTO registros (numero, data_hora, nome, faa, medico, clinica, exames, incidencias, tecnico)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO registros (numero, data_hora, nome, faa, patient_id_pacs, medico, clinica, exames, incidencias, tecnico)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            (num, data_iso, nome, faa, medico, clinica, exames, incid, tecnico),
+            (num, data_iso, nome, faa, pid_pacs, medico, clinica, exames, incid, tecnico),
         )
         # Garante que os valores já usados nos registros existam na tabela de cadastros
         for tipo, val in (("medico", medico), ("clinica", clinica), ("exame", exames), ("tecnico", tecnico)):
@@ -2161,11 +2169,30 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
                         pasta_backups=BACKUP_DIR / "pre-update",
                     )
                     if res.get("ok"):
-                        registrar_evento_auditoria(
-                            "BACKUP_RESTAURADO",
-                            operador="ADMIN",
-                            detalhes=f"Restaurado de pre-update/{res.get('arquivo_restaurado')}",
-                        )
+                        try:
+                            inicializar_banco()
+                            conn_chk = abrir_conexao()
+                            try:
+                                chk = conn_chk.execute("PRAGMA integrity_check").fetchone()
+                                if not chk or str(chk[0]).lower() != "ok":
+                                    raise RuntimeError(f"PRAGMA integrity_check falhou: {chk}")
+                            finally:
+                                conn_chk.close()
+                        except Exception as exc_mig:
+                            copia_seg = res.get("copia_seguranca")
+                            if copia_seg:
+                                restaurar_backup_banco(
+                                    copia_seg,
+                                    db_path=DB_PATH,
+                                    pasta_backups=BACKUP_DIR / "pre-update",
+                                )
+                            res = {"ok": False, "erro": f"Falha ao migrar/validar backup restaurado: {exc_mig}"}
+                        else:
+                            registrar_evento_auditoria(
+                                "BACKUP_RESTAURADO",
+                                operador="ADMIN",
+                                detalhes=f"Restaurado de pre-update/{res.get('arquivo_restaurado')} (migrações aplicadas)",
+                            )
                 self._enviar_json(res, HTTPStatus.OK if res.get("ok") else HTTPStatus.BAD_REQUEST)
                 return
 
@@ -2971,12 +2998,13 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
                     )
                     return
 
+                ident_atual = ler_identidade()
                 with DB_LOCK:
                     conn = abrir_conexao()
                     try:
                         anterior = conn.execute(
                             """
-                            SELECT nome, faa, medico, clinica, exames, incidencias, tecnico, data_nascimento, sexo
+                            SELECT data_hora, nome, faa, patient_id_pacs, medico, clinica, exames, incidencias, tecnico, data_nascimento, sexo
                             FROM registros WHERE id = ? AND excluido = 0
                             """,
                             (reg_id,),
@@ -2986,18 +3014,27 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
                             return
                         dn_final = data_nascimento if tem_dn else (anterior["data_nascimento"] or "")
                         sexo_final = sexo if tem_sexo else (anterior["sexo"] or "")
+                        faa_ant = str(anterior["faa"] or "").strip().upper()
+                        pid_ant = str(anterior["patient_id_pacs"] or "").strip()
+                        if faa != faa_ant:
+                            pid_final = formatar_patient_id_pacs(
+                                faa, clinica, anterior["data_hora"], ident=ident_atual
+                            )
+                        else:
+                            pid_final = pid_ant
                         conn.execute(
                             """
                             UPDATE registros
-                            SET nome = ?, faa = ?, medico = ?, clinica = ?, exames = ?,
+                            SET nome = ?, faa = ?, patient_id_pacs = ?, medico = ?, clinica = ?, exames = ?,
                                 incidencias = ?, tecnico = ?, data_nascimento = ?, sexo = ?, atualizado_em = ?
                             WHERE id = ? AND excluido = 0
                             """,
-                            (nome, faa, medico, clinica, exames, incidencias, tecnico, dn_final, sexo_final, agora_iso(), reg_id),
+                            (nome, faa, pid_final, medico, clinica, exames, incidencias, tecnico, dn_final, sexo_final, agora_iso(), reg_id),
                         )
                         diffs = []
                         for campo_k, novo_v in (
-                            ("nome", nome), ("faa", faa), ("medico", medico), ("clinica", clinica),
+                            ("nome", nome), ("faa", faa), ("patient_id_pacs", pid_final),
+                            ("medico", medico), ("clinica", clinica),
                             ("exames", exames), ("incidencias", incidencias), ("tecnico", tecnico),
                             ("data_nascimento", dn_final), ("sexo", sexo_final),
                         ):
