@@ -48,6 +48,14 @@ Mantivemos a arquitetura intencionalmente enxuta para facilitar a manutenção e
 
 ## Arquitetura Pragmática & Princípios SOLID
 
+<p align="center">
+  <a href="https://gitdiagram.com/hadelrachid/registro-pacientes?utm_source=readme&utm_medium=picture">
+    <img src="https://gitdiagram.com/hadelrachid/registro-pacientes/diagram.png" alt="Diagrama de Arquitetura de hadelrachid/registro-pacientes" width="100%">
+  </a>
+  <br>
+  <sub><em>Clique no diagrama acima para explorar a arquitetura interativa no GitDiagram.</em></sub>
+</p>
+
 Em vez de criar dezenas de camadas abstratas difíceis de manter em ambiente hospitalar restrito, aplicamos **SOLID na medida certa** para manter o projeto enxuto (~350 KB de código próprio), portátil e fácil de evoluir:
 
 * **Responsabilidade Única (S):** cada motor crítico vive no seu próprio módulo — `dicom_mwl.py` (DICOM MWL SCP), `exportar_xlsx.py` (gerador OpenXML/ZIP), `atualizar.py` (Auto-Updater SHA-256 + backup/restore), `simulador_console.py` (simulador DR/CR) e `servidor.py` (API HTTP + SQLite + autenticação).
