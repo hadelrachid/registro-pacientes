@@ -46,7 +46,7 @@ We kept the architecture intentionally lean to make maintenance easy and lower t
 | **Mini-RIS / DICOM** | **pydicom** + **pynetdicom** (100% pure Python) | Generic **DICOM MWL SCP** server (`C-ECHO` + `C-FIND`) compatible with **Vieworks VXvue (DR)**, **Agfa CR 15-X (NX)**, and other modalities. |
 | **Excel Export** | **Pure-Python OpenXML (`.xlsx`) generator** | Print-ready A4 spreadsheets (landscape/portrait, repeated headers, borders, and 8 tabs). |
 | **Frontend** | **HTML5, CSS3, Vanilla JavaScript** + **Chart.js** | Zero build step (`npm`/`webpack`), instant load, and 3 themes (Light, Night, Dark). |
-| **Quality (CI)** | **Python `unittest`** + **GitHub Actions** | **14 automated test suites** on **Windows** and **Ubuntu** covering API, SQLite, backups, security, Excel, ZIP, SHA-256 updates, and real DICOM MWL. |
+| **Quality (CI)** | **Python `unittest`** + **GitHub Actions** | **15 automated test suites** on **Windows** and **Ubuntu** covering API, SQLite, backups, security, Excel, ZIP, SHA-256 updates, exam categories, and real DICOM MWL. |
 
 ---
 
@@ -70,7 +70,7 @@ Instead of creating dozens of abstract layers that are hard to maintain in restr
 
 ---
 
-## Features (`v1.6.3`)
+## Features (`v1.7.0`)
 
 ### 1. White-Label Unit Branding & PACS PatientID Generator
 * **Customizable Title, Subtitle, Logo, and PACS ID Format** directly in **🔐 Admin → 🗄️ Arquivo & Limpeza** (no code edits).
@@ -79,7 +79,7 @@ Instead of creating dozens of abstract layers that are hard to maintain in restr
 
 ### 2. Digital Logbook, Multi-Exam Picker & Immutable Audit Trail
 * **Automatic monthly numbering:** resets to `1` every new month, matching traditional radiology logbooks.
-* **Multi-exam retractable picker (registration & consultation):** select multiple exams with quick search, automatic incidence suggestion, and editable **stable DICOM procedure codes** (`🏷️`). In the **Consultation** tab, records with 2+ exams stay compact with a **`+N ▾`** badge that opens a floating popover listing all exams as chips.
+* **User-defined Exam Categories, Subcategories & Views (Multi-Exam Picker):** in **Admin → Cadastros**, build your own hierarchy freely (e.g., `ESQUELETO AXIAL → CRÂNIO → CRÂNIO AP / CRÂNIO PA`, `ESQUELETO AXIAL → SEIOS DA FACE → MENTONASO / FRONTONASO`) with autocomplete, a `📁` button to categorize existing exams, and editable **stable DICOM procedure codes** (`🏷️`). In the registration form, browse by category tabs, collapsible subcategory groups, and instant search; in **Consultation**, records with 2+ exams stay compact with a **`+N ▾`** badge that opens a floating popover listing all exams as chips.
 * **Editable technologist combobox:** pick from the official list or type freely for substitute staff.
 * **Independent MWL Status × Exam Execution Status:** separate controls for Worklist queue (`⏳ MWL` / `✅ MWL`) and execution state (`Não iniciado`, `Em andamento`, `Realizado`, `Cancelado`), automatically removing completed/canceled exams from the Worklist and restoring them if reopened.
 * **Immutable Audit Trail (`registro_eventos`):** protected by SQLite `BEFORE UPDATE` / `BEFORE DELETE` triggers, recording creations, edits (before → after diff), logical deletions, status changes, and administrative actions.

@@ -63,7 +63,7 @@ LOGO_CUSTOM_PATH = DATA_DIR / "logo_custom.png"
 LOGO_PADRAO_PATH = BASE_DIR / "img" / "logo.png"
 EXCEL_ORIGEM = DATA_DIR / "REGISTRO DE PACIENTES.xlsx"
 
-APP_VERSION = "v1.6.3"
+APP_VERSION = "v1.7.0"
 IDENTIDADE_PADRAO = {
     "titulo": "UPA 24 H - Eugênio de Melo",
     "subtitulo": "Prefeitura de São José dos Campos/SP",
@@ -615,10 +615,14 @@ def inicializar_banco() -> dict:
                 )
                 conn.commit()
 
-            # Migração segura: código estável de procedimento nos cadastros de exames
+            # Migração segura: código estável + categoria/subcategoria nos cadastros de exames
             colunas_cad = {row["name"] for row in conn.execute("PRAGMA table_info(cadastros)").fetchall()}
             if "codigo" not in colunas_cad:
                 conn.execute("ALTER TABLE cadastros ADD COLUMN codigo TEXT NOT NULL DEFAULT ''")
+            if "categoria" not in colunas_cad:
+                conn.execute("ALTER TABLE cadastros ADD COLUMN categoria TEXT NOT NULL DEFAULT ''")
+            if "subcategoria" not in colunas_cad:
+                conn.execute("ALTER TABLE cadastros ADD COLUMN subcategoria TEXT NOT NULL DEFAULT ''")
             exames_sem_cod = conn.execute(
                 "SELECT id, nome FROM cadastros WHERE tipo = 'exame' AND (codigo IS NULL OR codigo = '')"
             ).fetchall()
@@ -1745,11 +1749,11 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
                     try:
                         if incluir_inativos:
                             rows = conn.execute(
-                                "SELECT id, tipo, nome, ativo, codigo FROM cadastros ORDER BY tipo, nome COLLATE NOCASE"
+                                "SELECT id, tipo, nome, ativo, codigo, categoria, subcategoria FROM cadastros ORDER BY tipo, categoria COLLATE NOCASE, subcategoria COLLATE NOCASE, nome COLLATE NOCASE"
                             ).fetchall()
                         else:
                             rows = conn.execute(
-                                "SELECT id, tipo, nome, ativo, codigo FROM cadastros WHERE ativo = 1 ORDER BY tipo, nome COLLATE NOCASE"
+                                "SELECT id, tipo, nome, ativo, codigo, categoria, subcategoria FROM cadastros WHERE ativo = 1 ORDER BY tipo, categoria COLLATE NOCASE, subcategoria COLLATE NOCASE, nome COLLATE NOCASE"
                             ).fetchall()
                     finally:
                         conn.close()
@@ -1760,6 +1764,8 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
                         "nome": r["nome"],
                         "ativo": bool(r["ativo"]),
                         "codigo": r["codigo"] or "",
+                        "categoria": r["categoria"] or "",
+                        "subcategoria": r["subcategoria"] or "",
                     })
                 self._enviar_json({"ok": True, "cadastros": agrupado})
                 return
@@ -2688,6 +2694,8 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
                 tipo = str(body.get("tipo", "")).strip().lower()
                 nome = str(body.get("nome", "")).strip().upper()
                 codigo = str(body.get("codigo", "")).strip().upper()[:16]
+                categoria = str(body.get("categoria", "")).strip().upper()[:60] if tipo == "exame" else ""
+                subcategoria = str(body.get("subcategoria", "")).strip().upper()[:60] if tipo == "exame" else ""
                 if tipo == "exame" and not codigo and nome:
                     codigo = gerar_codigo_exame_estavel(nome)
                 if tipo not in ("medico", "clinica", "exame", "tecnico") or not nome:
@@ -2701,34 +2709,42 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
                     conn = abrir_conexao()
                     try:
                         existente = conn.execute(
-                            "SELECT id, ativo, codigo FROM cadastros WHERE tipo = ? AND LOWER(nome) = LOWER(?)",
+                            "SELECT id, ativo, codigo, categoria, subcategoria FROM cadastros WHERE tipo = ? AND LOWER(nome) = LOWER(?)",
                             (tipo, nome),
                         ).fetchone()
                         if existente:
                             cod_final = codigo or existente["codigo"] or (gerar_codigo_exame_estavel(nome) if tipo == "exame" else "")
+                            cat_final = categoria if "categoria" in body else (existente["categoria"] or "")
+                            sub_final = subcategoria if "subcategoria" in body else (existente["subcategoria"] or "")
                             conn.execute(
-                                "UPDATE cadastros SET ativo = 1, nome = ?, codigo = ? WHERE id = ?",
-                                (nome, cod_final, existente["id"]),
+                                "UPDATE cadastros SET ativo = 1, nome = ?, codigo = ?, categoria = ?, subcategoria = ? WHERE id = ?",
+                                (nome, cod_final, cat_final, sub_final, existente["id"]),
                             )
                             cid = existente["id"]
                         else:
                             cur = conn.execute(
-                                "INSERT INTO cadastros (tipo, nome, ativo, codigo) VALUES (?, ?, 1, ?)",
-                                (tipo, nome, codigo),
+                                "INSERT INTO cadastros (tipo, nome, ativo, codigo, categoria, subcategoria) VALUES (?, ?, 1, ?, ?, ?)",
+                                (tipo, nome, codigo, categoria, subcategoria),
                             )
                             cid = cur.lastrowid
                             cod_final = codigo
+                            cat_final = categoria
+                            sub_final = subcategoria
+                        det_cat = f" [{cat_final}/{sub_final}]" if (cat_final or sub_final) else ""
                         registrar_evento_auditoria(
                             "CADASTRO_CRIADO",
                             operador="ADMIN",
-                            detalhes=f"{tipo}: {nome}" + (f" ({cod_final})" if cod_final else ""),
+                            detalhes=f"{tipo}: {nome}{det_cat}" + (f" ({cod_final})" if cod_final else ""),
                             conn=conn,
                         )
                         conn.commit()
                     finally:
                         conn.close()
 
-                self._enviar_json({"ok": True, "id": cid, "tipo": tipo, "nome": nome, "codigo": cod_final}, HTTPStatus.CREATED)
+                self._enviar_json(
+                    {"ok": True, "id": cid, "tipo": tipo, "nome": nome, "codigo": cod_final, "categoria": cat_final, "subcategoria": sub_final},
+                    HTTPStatus.CREATED,
+                )
                 return
 
             if rota == "/api/backup":
@@ -3101,7 +3117,7 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
                     conn = abrir_conexao()
                     try:
                         atual = conn.execute(
-                            "SELECT id, tipo, nome, ativo, codigo FROM cadastros WHERE id = ?",
+                            "SELECT id, tipo, nome, ativo, codigo, categoria, subcategoria FROM cadastros WHERE id = ?",
                             (cad_id,),
                         ).fetchone()
                         if not atual:
@@ -3110,25 +3126,31 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
                         novo_nome = str(body.get("nome", atual["nome"])).strip().upper()
                         novo_ativo = 1 if body.get("ativo", bool(atual["ativo"])) else 0
                         novo_codigo = str(body.get("codigo", atual["codigo"] or "")).strip().upper()[:16]
+                        nova_cat = str(body.get("categoria", atual["categoria"] or "")).strip().upper()[:60] if atual["tipo"] == "exame" else ""
+                        nova_sub = str(body.get("subcategoria", atual["subcategoria"] or "")).strip().upper()[:60] if atual["tipo"] == "exame" else ""
                         if atual["tipo"] == "exame" and not novo_codigo:
                             novo_codigo = gerar_codigo_exame_estavel(novo_nome)
                         if not novo_nome:
                             self._enviar_json({"ok": False, "erro": "Nome não pode ficar vazio."}, HTTPStatus.BAD_REQUEST)
                             return
                         conn.execute(
-                            "UPDATE cadastros SET nome = ?, ativo = ?, codigo = ? WHERE id = ?",
-                            (novo_nome, novo_ativo, novo_codigo, cad_id),
+                            "UPDATE cadastros SET nome = ?, ativo = ?, codigo = ?, categoria = ?, subcategoria = ? WHERE id = ?",
+                            (novo_nome, novo_ativo, novo_codigo, nova_cat, nova_sub, cad_id),
                         )
+                        det_cat = f" [{nova_cat}/{nova_sub}]" if (nova_cat or nova_sub) else ""
                         registrar_evento_auditoria(
                             "CADASTRO_ATUALIZADO",
                             operador="ADMIN",
-                            detalhes=f"{atual['tipo']} #{cad_id}: '{atual['nome']}'->'{novo_nome}' ativo={bool(novo_ativo)}",
+                            detalhes=f"{atual['tipo']} #{cad_id}: '{atual['nome']}'->'{novo_nome}'{det_cat} ativo={bool(novo_ativo)}",
                             conn=conn,
                         )
                         conn.commit()
                     finally:
                         conn.close()
-                self._enviar_json({"ok": True, "id": cad_id, "nome": novo_nome, "ativo": bool(novo_ativo), "codigo": novo_codigo})
+                self._enviar_json({
+                    "ok": True, "id": cad_id, "nome": novo_nome, "ativo": bool(novo_ativo),
+                    "codigo": novo_codigo, "categoria": nova_cat, "subcategoria": nova_sub,
+                })
                 return
 
             self._enviar_json({"ok": False, "erro": "Rota não encontrada."}, HTTPStatus.NOT_FOUND)

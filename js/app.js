@@ -61,6 +61,7 @@ const btnFecharExames = document.getElementById('btnFecharExames');
 const contadorExames = document.getElementById('contadorExames');
 const resumoPainelExames = document.getElementById('resumoPainelExames');
 const examesSelecionadosEl = document.getElementById('examesSelecionados');
+const examesCatTabsEl = document.getElementById('examesCatTabs');
 const examesOpcoesEl = document.getElementById('examesOpcoes');
 const filtroExamesForm = document.getElementById('filtroExamesForm');
 const btnLimparExames = document.getElementById('btnLimparExames');
@@ -707,6 +708,17 @@ document.addEventListener('click', (e) => {
   }
 });
 
+let categoriaExameAtiva = '';
+
+if (examesCatTabsEl) {
+  examesCatTabsEl.addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-cat]');
+    if (!btn) return;
+    categoriaExameAtiva = btn.dataset.cat;
+    renderMultiExames();
+  });
+}
+
 function renderMultiExames() {
   const qtd = examesSelecionadosForm.length;
   contadorExames.textContent = qtd;
@@ -726,20 +738,100 @@ function renderMultiExames() {
     `).join('');
   }
 
-  // Chips disponíveis
-  const termo = normalizar(filtroExamesForm.value);
-  const lista = (cadastrosAtivos.exame || []).map(x => x.nome).filter(nome =>
-    !termo || normalizar(nome).includes(termo)
-  );
+  const todosAtivos = cadastrosAtivos.exame || [];
+  const categoriasUnicas = [...new Set(todosAtivos.map(x => (x.categoria || '').trim()).filter(Boolean))].sort();
+  const temSemCategoria = todosAtivos.some(x => !(x.categoria || '').trim());
 
-  if (lista.length === 0) {
+  if (examesCatTabsEl) {
+    if (categoriasUnicas.length > 0) {
+      if (categoriaExameAtiva && categoriaExameAtiva !== '__SEM__' && !categoriasUnicas.includes(categoriaExameAtiva)) {
+        categoriaExameAtiva = '';
+      }
+      if (categoriaExameAtiva === '__SEM__' && !temSemCategoria) {
+        categoriaExameAtiva = '';
+      }
+      const tabs = [
+        { val: '', label: 'Todas' },
+        ...categoriasUnicas.map(c => ({ val: c, label: c })),
+        ...(temSemCategoria ? [{ val: '__SEM__', label: 'Sem categoria' }] : [])
+      ];
+      examesCatTabsEl.innerHTML = tabs.map(t =>
+        `<button type="button" class="exame-cat-tab ${categoriaExameAtiva === t.val ? 'ativa' : ''}" data-cat="${escapeHtml(t.val)}">${escapeHtml(t.label)}</button>`
+      ).join('');
+      examesCatTabsEl.style.display = 'flex';
+    } else {
+      categoriaExameAtiva = '';
+      examesCatTabsEl.style.display = 'none';
+      examesCatTabsEl.innerHTML = '';
+    }
+  }
+
+  // Filtragem por busca (nome, categoria e subcategoria) e aba de categoria ativa
+  const termo = normalizar(filtroExamesForm.value);
+  const filtrados = todosAtivos.filter(item => {
+    const cat = (item.categoria || '').trim();
+    const sub = (item.subcategoria || '').trim();
+    if (categoriaExameAtiva === '__SEM__' && cat) return false;
+    if (categoriaExameAtiva && categoriaExameAtiva !== '__SEM__' && cat !== categoriaExameAtiva) return false;
+    if (termo) {
+      const alvo = normalizar([item.nome, cat, sub].join(' '));
+      if (!alvo.includes(termo)) return false;
+    }
+    return true;
+  });
+
+  if (filtrados.length === 0) {
     examesOpcoesEl.innerHTML = '<span class="exames-placeholder">Nenhum exame encontrado. Cadastre novos exames na aba Admin.</span>';
     return;
   }
 
-  examesOpcoesEl.innerHTML = lista.map(nome => {
-    const sel = examesSelecionadosForm.includes(nome);
-    return `<button type="button" class="exame-chip ${sel ? 'selecionado' : ''}" data-exame="${escapeHtml(nome)}">${sel ? '✓ ' : ''}${escapeHtml(nome)}</button>`;
+  const temHierarquia = filtrados.some(x => (x.categoria || '').trim() || (x.subcategoria || '').trim());
+  if (!temHierarquia) {
+    examesOpcoesEl.innerHTML = filtrados.map(item => {
+      const sel = examesSelecionadosForm.includes(item.nome);
+      return `<button type="button" class="exame-chip ${sel ? 'selecionado' : ''}" data-exame="${escapeHtml(item.nome)}">${sel ? '✓ ' : ''}${escapeHtml(item.nome)}</button>`;
+    }).join('');
+    return;
+  }
+
+  // Agrupa por Categoria › Subcategoria
+  const grupos = new Map();
+  filtrados.forEach(item => {
+    const cat = (item.categoria || '').trim();
+    const sub = (item.subcategoria || '').trim();
+    const chave = `${cat}|||${sub}`;
+    if (!grupos.has(chave)) grupos.set(chave, { cat, sub, itens: [] });
+    grupos.get(chave).itens.push(item);
+  });
+
+  const ordenados = [...grupos.values()].sort((a, b) => {
+    const aVazio = !a.cat && !a.sub ? 1 : 0;
+    const bVazio = !b.cat && !b.sub ? 1 : 0;
+    if (aVazio !== bVazio) return aVazio - bVazio;
+    return `${a.cat} ${a.sub}`.localeCompare(`${b.cat} ${b.sub}`, 'pt-BR');
+  });
+
+  examesOpcoesEl.innerHTML = ordenados.map(g => {
+    let titulo = '';
+    if (g.cat && g.sub) {
+      titulo = (categoriaExameAtiva && categoriaExameAtiva !== '__SEM__') ? g.sub : `${g.cat} › ${g.sub}`;
+    } else if (g.cat) {
+      titulo = g.cat;
+    } else if (g.sub) {
+      titulo = g.sub;
+    } else {
+      titulo = 'SEM CATEGORIA';
+    }
+    const chipsHtml = g.itens.map(item => {
+      const sel = examesSelecionadosForm.includes(item.nome);
+      return `<button type="button" class="exame-chip ${sel ? 'selecionado' : ''}" data-exame="${escapeHtml(item.nome)}">${sel ? '✓ ' : ''}${escapeHtml(item.nome)}</button>`;
+    }).join('');
+    return `
+      <details open class="exames-subcat-grupo">
+        <summary>${escapeHtml(titulo)} <span class="exames-subcat-qtd">(${g.itens.length})</span></summary>
+        <div class="exames-subcat-chips">${chipsHtml}</div>
+      </details>
+    `;
   }).join('');
 }
 
@@ -1241,21 +1333,40 @@ function renderCadastros() {
     const ul = document.getElementById('lista-' + tipo);
     if (!ul) return;
     const itens = cadastrosTodos[tipo] || [];
+
+    if (tipo === 'exame') {
+      const dlCats = document.getElementById('datalist-exame-cats');
+      const dlSubs = document.getElementById('datalist-exame-subcats');
+      if (dlCats) {
+        const cats = [...new Set(itens.map(x => (x.categoria || '').trim()).filter(Boolean))].sort();
+        dlCats.innerHTML = cats.map(c => `<option value="${escapeHtml(c)}">`).join('');
+      }
+      if (dlSubs) {
+        const subs = [...new Set(itens.map(x => (x.subcategoria || '').trim()).filter(Boolean))].sort();
+        dlSubs.innerHTML = subs.map(s => `<option value="${escapeHtml(s)}">`).join('');
+      }
+    }
+
     if (itens.length === 0) {
       ul.innerHTML = '<li class="cadastro-item inativo"><span>Nenhum item cadastrado</span></li>';
       return;
     }
-    ul.innerHTML = itens.map(item => {
+
+    const renderItemHtml = (item) => {
       const codHtml = (tipo === 'exame' && item.codigo)
         ? `<span class="cad-codigo-badge" title="Código DICOM estável">${escapeHtml(item.codigo)}</span>`
+        : '';
+      const btnCat = tipo === 'exame'
+        ? `<button type="button" data-acao="categoria" title="Definir Categoria / Subcategoria">📁</button>`
         : '';
       const btnCod = tipo === 'exame'
         ? `<button type="button" data-acao="codigo" title="Editar código DICOM do exame">🏷️</button>`
         : '';
       return `
-      <li class="cadastro-item ${item.ativo ? '' : 'inativo'}" data-id="${item.id}" data-nome="${escapeHtml(item.nome)}" data-codigo="${escapeHtml(item.codigo || '')}" data-ativo="${item.ativo ? '1' : '0'}">
+      <li class="cadastro-item ${item.ativo ? '' : 'inativo'}" data-id="${item.id}" data-nome="${escapeHtml(item.nome)}" data-codigo="${escapeHtml(item.codigo || '')}" data-categoria="${escapeHtml(item.categoria || '')}" data-subcategoria="${escapeHtml(item.subcategoria || '')}" data-ativo="${item.ativo ? '1' : '0'}">
         <span>${escapeHtml(item.nome)}${codHtml}</span>
         <div class="cadastro-acoes">
+          ${btnCat}
           ${btnCod}
           <button type="button" data-acao="renomear" title="Editar nome">✏️</button>
           <button type="button" data-acao="toggle">${item.ativo ? 'Desativar' : 'Reativar'}</button>
@@ -1263,7 +1374,47 @@ function renderCadastros() {
         </div>
       </li>
     `;
-    }).join('');
+    };
+
+    const temHierarquia = tipo === 'exame' && itens.some(x => (x.categoria || '').trim() || (x.subcategoria || '').trim());
+    if (!temHierarquia) {
+      ul.innerHTML = itens.map(renderItemHtml).join('');
+      return;
+    }
+
+    // Ordena: categorias definidas primeiro, "Sem categoria" por último
+    const ordenados = [...itens].sort((a, b) => {
+      const ac = (a.categoria || '').trim();
+      const bc = (b.categoria || '').trim();
+      const asub = (a.subcategoria || '').trim();
+      const bsub = (b.subcategoria || '').trim();
+      const aVazio = !ac && !asub ? 1 : 0;
+      const bVazio = !bc && !bsub ? 1 : 0;
+      if (aVazio !== bVazio) return aVazio - bVazio;
+      const cmp = `${ac}|||${asub}|||${a.nome}`.localeCompare(`${bc}|||${bsub}|||${b.nome}`, 'pt-BR');
+      return cmp;
+    });
+
+    let html = '';
+    let catAtual = null;
+    let subAtual = null;
+    ordenados.forEach(item => {
+      const cat = (item.categoria || '').trim() || 'SEM CATEGORIA';
+      const sub = (item.subcategoria || '').trim();
+      if (cat !== catAtual) {
+        catAtual = cat;
+        subAtual = null;
+        html += `<li class="cad-grupo-titulo">📁 ${escapeHtml(cat)}</li>`;
+      }
+      if (sub && sub !== subAtual) {
+        subAtual = sub;
+        html += `<li class="cad-subgrupo-titulo">↳ ${escapeHtml(sub)}</li>`;
+      } else if (!sub && subAtual !== '') {
+        subAtual = '';
+      }
+      html += renderItemHtml(item);
+    });
+    ul.innerHTML = html;
   });
 }
 
@@ -1272,15 +1423,30 @@ document.querySelectorAll('.cadastro-form').forEach(f => {
     e.preventDefault();
     if (!conectado || !adminAutenticado) return;
     const tipo = f.dataset.tipo;
-    const input = f.querySelector('input');
-    const nome = input.value.trim().toUpperCase();
-    if (!nome) return;
+    let payload = { tipo };
+    let inputNome = null;
+    if (tipo === 'exame') {
+      inputNome = document.getElementById('exameNomeInput');
+      const cat = (document.getElementById('exameCatInput')?.value || '').trim().toUpperCase();
+      const subcat = (document.getElementById('exameSubcatInput')?.value || '').trim().toUpperCase();
+      const nome = (inputNome?.value || '').trim().toUpperCase();
+      if (!nome) return;
+      payload = { tipo, nome, categoria: cat, subcategoria: subcat };
+    } else {
+      inputNome = f.querySelector('input');
+      const nome = (inputNome?.value || '').trim().toUpperCase();
+      if (!nome) return;
+      payload = { tipo, nome };
+    }
     try {
       await api('/api/cadastros', {
         method: 'POST',
-        body: JSON.stringify({ tipo, nome })
+        body: JSON.stringify(payload)
       });
-      input.value = '';
+      if (inputNome) {
+        inputNome.value = '';
+        inputNome.focus();
+      }
       await recarregarCadastros();
       mostrarMsg('Item adicionado com sucesso.', 'ok');
     } catch (err) {
@@ -1307,6 +1473,26 @@ telaCadastros.addEventListener('click', async (e) => {
       mostrarMsg(ativoAtual ? 'Item desativado.' : 'Item reativado.', 'ok');
     } catch (err) {
       mostrarMsg('Erro ao atualizar cadastro: ' + err.message, 'erro');
+    }
+  } else if (acao === 'categoria') {
+    const catAtual = li.dataset.categoria || '';
+    const subAtual = li.dataset.subcategoria || '';
+    const novaCat = prompt('Categoria do exame (ex: ESQUELETO AXIAL — deixe vazio para remover):', catAtual);
+    if (novaCat === null) return;
+    const novaSub = prompt('Subcategoria do exame (ex: CRÂNIO, SEIOS DA FACE — opcional):', subAtual);
+    if (novaSub === null) return;
+    try {
+      await api('/api/cadastros/' + id, {
+        method: 'PUT',
+        body: JSON.stringify({
+          categoria: novaCat.trim().toUpperCase().slice(0, 60),
+          subcategoria: novaSub.trim().toUpperCase().slice(0, 60)
+        })
+      });
+      await recarregarCadastros();
+      mostrarMsg('Categoria/subcategoria atualizada.', 'ok');
+    } catch (err) {
+      mostrarMsg('Erro ao atualizar categoria: ' + err.message, 'erro');
     }
   } else if (acao === 'codigo') {
     const codAtual = li.dataset.codigo || '';

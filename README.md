@@ -46,7 +46,7 @@ Mantivemos a arquitetura intencionalmente enxuta para facilitar a manutenção e
 | **Mini-RIS / DICOM** | **pydicom** + **pynetdicom** (100% Python puro) | Servidor **DICOM MWL SCP** (`C-ECHO` + `C-FIND`) compatível com **Vieworks VXvue (DR)** e **Agfa CR 15-X (NX)**. |
 | **Exportação Excel** | Gerador **OpenXML (`.xlsx`) puro em Python** | Planilhas já formatadas para impressão A4 (paisagem/retrato, cabeçalho repetido, bordas e 8 abas). |
 | **Frontend** | **HTML5, CSS3 e Vanilla JavaScript** + **Chart.js** | Zero etapa de build (`npm`/`webpack`), carregamento instantâneo e 3 temas (Claro, Noturno e Dark). |
-| **Qualidade (CI)** | **Python `unittest`** + **GitHub Actions** | **14 suítes automatizadas** em **Windows** e **Ubuntu** cobrindo API, SQLite, backups, segurança, Excel, ZIP, SHA-256 e DICOM MWL real. |
+| **Qualidade (CI)** | **Python `unittest`** + **GitHub Actions** | **15 suítes automatizadas** em **Windows** e **Ubuntu** cobrindo API, SQLite, backups, segurança, Excel, ZIP, SHA-256, categorias e DICOM MWL real. |
 
 ---
 
@@ -70,7 +70,7 @@ Em vez de criar dezenas de camadas abstratas difíceis de manter em ambiente hos
 
 ---
 
-## O que o sistema já faz (`v1.6.3`)
+## O que o sistema já faz (`v1.7.0`)
 
 ### 1. Identidade Visual Configurável (White-Label para qualquer Unidade)
 * **Título, Subtítulo, Logotipo e Formato de ID PACS personalizáveis** diretamente em **🔐 Admin → 🗄️ Arquivo & Limpeza** (sem editar código).
@@ -79,7 +79,7 @@ Em vez de criar dezenas de camadas abstratas difíceis de manter em ambiente hos
 
 ### 2. Registro, Livro Digital e Auditoria
 * **Numeração mensal automática:** reinicia em `1` a cada novo mês, seguindo o livro de registro radiológico.
-* **Exames multi-valorados em janela retrátil (registro e consulta):** no cadastro, selecione múltiplos exames (ex.: `TÓRAX PA`, `TÓRAX AP`, `ABDOME SIMPLES`, `BACIA`) com filtro rápido, sugestão automática de incidências e **códigos DICOM estáveis** editáveis (`🏷️`); na aba **Consultar**, pacientes com 2 ou mais exames aparecem de forma compacta com badge **`+N ▾`** que abre um painel retrátil flutuante com todos os exames em *chips*, mantendo a tabela sempre alinhada.
+* **Exames organizados em Categorias, Subcategorias e Incidências (definidos pelo usuário):** no painel **Admin → Cadastros**, crie livremente sua própria hierarquia (ex.: `ESQUELETO AXIAL → CRÂNIO → CRÂNIO AP / CRÂNIO PA`, `ESQUELETO AXIAL → SEIOS DA FACE → MENTONASO / FRONTONASO`) com autocomplete, botão `📁` para categorizar exames já cadastrados e **códigos DICOM estáveis** (`🏷️`). No formulário de registro, selecione múltiplos exames navegando por abas de categoria, grupos recolhíveis de subcategoria e busca instantânea; na aba **Consultar**, pacientes com 2 ou mais exames aparecem de forma compacta com badge **`+N ▾`** que abre um painel retrátil flutuante com todos os exames em *chips*, mantendo a tabela sempre alinhada.
 * **Técnico em combobox editável:** escolha da lista oficial ou digite livremente em caso de plantonista substituto.
 * **Separação de Status MWL × Status de Execução:** controle independente entre fila Worklist (`⏳ MWL` / `✅ MWL`) e execução do exame (`Não iniciado`, `Em andamento`, `Realizado`, `Cancelado`).
 * **Histórico de Auditoria (`registro_eventos`):** trilha imutável registrando criações, edições, exclusões lógicas e mudanças de status, consultável na aba Admin.

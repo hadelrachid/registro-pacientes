@@ -726,7 +726,61 @@ tbody input:focus, tbody select:focus { outline:none; border-color:var(--border-
   font-size:10.5px; color:var(--gold); font-family:monospace; margin-top:2px; white-space:nowrap;
 }
 
+/* CATEGORIAS E SUBCATEGORIAS DE EXAMES */
+.exames-cat-tabs {
+  display:flex; flex-wrap:wrap; gap:6px; margin-bottom:10px;
+}
+.exame-cat-tab {
+  width:auto; padding:5px 10px; font-size:11.5px; font-weight:600;
+  border-radius:999px; border:1px solid var(--border);
+  background:var(--bg-card); color:var(--text-dim); cursor:pointer;
+  transition:all .15s;
+}
+.exame-cat-tab:hover { border-color:var(--accent); color:var(--text); }
+.exame-cat-tab.ativa {
+  background:var(--accent); border-color:var(--accent); color:#fff;
+}
+.exames-subcat-grupo {
+  width:100%; margin-bottom:8px; padding:8px 10px;
+  border:1px solid var(--border); border-radius:8px; background:var(--bg-card);
+}
+.exames-subcat-grupo summary {
+  cursor:pointer; font-size:12px; font-weight:700; color:var(--gold);
+  letter-spacing:.3px; user-select:none; list-style:none;
+}
+.exames-subcat-grupo summary::-webkit-details-marker { display:none; }
+.exames-subcat-grupo summary::before {
+  content:'▾ '; font-size:11px; color:var(--text-dim);
+}
+.exames-subcat-grupo:not([open]) summary::before { content:'▸ '; }
+.exames-subcat-qtd { font-weight:500; color:var(--text-dim); font-size:11px; }
+.exames-subcat-chips {
+  display:flex; flex-wrap:wrap; gap:6px; margin-top:8px;
+}
+
+.cadastro-exame-form {
+  display:grid; grid-template-columns:1fr 1fr; gap:6px;
+}
+.cadastro-exame-form input {
+  width:100%; padding:8px 10px; font-size:12.5px;
+}
+.cadastro-exame-linha {
+  grid-column:1 / -1; display:flex; gap:6px;
+}
+.cadastro-exame-linha input { flex:1; }
+.cad-grupo-titulo {
+  list-style:none; padding:6px 8px; margin-top:6px;
+  font-size:11.5px; font-weight:700; color:var(--gold);
+  background:var(--bg-card); border-left:3px solid var(--gold);
+  border-radius:4px; letter-spacing:.4px;
+}
+.cad-subgrupo-titulo {
+  list-style:none; padding:4px 8px 4px 16px;
+  font-size:11px; font-weight:600; color:var(--accent);
+}
+
 @media (max-width:800px) {
+  .cadastro-exame-form { grid-template-columns:1fr; }
   .operador-form-grid { grid-template-columns:1fr; }
   .filtros { grid-template-columns:1fr 1fr; }
   .filtros-dash { grid-template-columns:1fr 1fr; }

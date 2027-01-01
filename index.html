@@ -14,7 +14,7 @@
       <div class="logo"><img id="headerLogo" src="/api/logo" alt="Logotipo da Unidade"></div>
       <div class="header-text">
         <h1 id="headerTitulo">UPA 24 H - Eugênio de Melo</h1>
-        <p><span id="headerSubtitulo">Prefeitura de São José dos Campos/SP</span> · Registro, consulta, dashboard e administração · <strong>v1.6.3</strong></p>
+        <p><span id="headerSubtitulo">Prefeitura de São José dos Campos/SP</span> · Registro, consulta, dashboard e administração · <strong>v1.7.0</strong></p>
       </div>
     </div>
 
@@ -130,7 +130,8 @@
                   </div>
                 </div>
                 <div class="multi-exames-painel" id="painelExames">
-                  <input type="text" id="filtroExamesForm" class="filtro-exames-input" placeholder="🔍 Filtrar exames (ex: tórax, abdome...)">
+                  <input type="text" id="filtroExamesForm" class="filtro-exames-input" placeholder="🔍 Filtrar por exame, categoria ou subcategoria...">
+                  <div class="exames-cat-tabs" id="examesCatTabs" style="display:none;"></div>
                   <div class="exames-opcoes" id="examesOpcoes"></div>
                   <div class="multi-exames-rodape">
                     <span id="resumoPainelExames">0 selecionado(s)</span>
@@ -294,11 +295,17 @@
               </div>
 
               <div class="cadastro-card" data-tipo="exame">
-                <h3>Exames (Múltipla Seleção)</h3>
-                <form class="cadastro-form" data-tipo="exame">
-                  <input type="text" placeholder="Ex: TÓRAX AP, ABDOME AGUDO..." required>
-                  <button type="submit" title="Adicionar">＋</button>
+                <h3>Exames (Categorias · Subcategorias · Incidências)</h3>
+                <form class="cadastro-form cadastro-exame-form" data-tipo="exame">
+                  <input id="exameCatInput" type="text" list="datalist-exame-cats" maxlength="60" placeholder="Categoria (opcional, ex: ESQUELETO AXIAL)">
+                  <input id="exameSubcatInput" type="text" list="datalist-exame-subcats" maxlength="60" placeholder="Subcategoria (opcional, ex: CRÂNIO)">
+                  <div class="cadastro-exame-linha">
+                    <input id="exameNomeInput" type="text" placeholder="Exame / Incidência (ex: CRÂNIO AP)" required>
+                    <button type="submit" title="Adicionar">＋</button>
+                  </div>
                 </form>
+                <datalist id="datalist-exame-cats"></datalist>
+                <datalist id="datalist-exame-subcats"></datalist>
                 <ul class="cadastro-lista" id="lista-exame"></ul>
               </div>
 
@@ -735,7 +742,7 @@
             <div class="encerrar-box update-box">
               <h3>🔄 Atualização do Sistema (GitHub)</h3>
               <p>
-                Versão instalada: <strong id="versaoInstaladaLabel">v1.6.3</strong> ·
+                Versão instalada: <strong id="versaoInstaladaLabel">v1.7.0</strong> ·
                 <span id="statusUpdateLabel" class="update-status">Clique em "Verificar atualização" para consultar o GitHub.</span>
               </p>
               <div id="notasUpdateBox" class="update-notas" style="display:none;"></div>

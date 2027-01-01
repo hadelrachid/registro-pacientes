@@ -1257,6 +1257,79 @@ class TestSistemaRadiologia(unittest.TestCase):
             self.assertEqual(f2.result(), arq_bkp)
         self.assertTrue(servidor.verificar_integridade_sqlite(arq_bkp))
 
+    # 15. Categorias e subcategorias de exames definidas pelo usuário (Admin -> Formulário)
+    def test_15_categorias_subcategorias_exames(self):
+        token_adm = self._login_admin()
+
+        # 1. Cadastra exames com categoria e subcategoria (testando normalização em maiúsculas e acentos)
+        st, _, raw = self._req(
+            "/api/cadastros",
+            "POST",
+            {
+                "tipo": "exame",
+                "nome": "Crânio AP",
+                "categoria": "Esqueleto Axial",
+                "subcategoria": "Crânio",
+            },
+            token=token_adm,
+        )
+        self.assertEqual(st, 201)
+        item1 = json.loads(raw.decode())
+        self.assertEqual(item1["nome"], "CRÂNIO AP")
+        self.assertEqual(item1["categoria"], "ESQUELETO AXIAL")
+        self.assertEqual(item1["subcategoria"], "CRÂNIO")
+        self.assertTrue(bool(item1["codigo"]))
+
+        st, _, raw = self._req(
+            "/api/cadastros",
+            "POST",
+            {
+                "tipo": "exame",
+                "nome": "Mentonaso",
+                "categoria": "Esqueleto Axial",
+                "subcategoria": "Seios da Face",
+            },
+            token=token_adm,
+        )
+        self.assertEqual(st, 201)
+        item2 = json.loads(raw.decode())
+        self.assertEqual(item2["categoria"], "ESQUELETO AXIAL")
+        self.assertEqual(item2["subcategoria"], "SEIOS DA FACE")
+
+        # 2. Atualiza categoria e subcategoria de um exame existente via PUT sem perder código DICOM
+        cod_original = item1["codigo"]
+        st, _, _ = self._req(
+            f"/api/cadastros/{item1['id']}",
+            "PUT",
+            {"categoria": "ESQUELETO APENDICULAR", "subcategoria": "MEMBROS SUPERIORES"},
+            token=token_adm,
+        )
+        self.assertEqual(st, 200)
+
+        # 3. GET /api/cadastros retorna categoria, subcategoria e preserva o código DICOM
+        st, _, raw = self._req("/api/cadastros?todos=1")
+        self.assertEqual(st, 200)
+        exames = json.loads(raw.decode())["cadastros"]["exame"]
+        achado1 = next(x for x in exames if x["id"] == item1["id"])
+        achado2 = next(x for x in exames if x["id"] == item2["id"])
+        self.assertEqual(achado1["categoria"], "ESQUELETO APENDICULAR")
+        self.assertEqual(achado1["subcategoria"], "MEMBROS SUPERIORES")
+        self.assertEqual(achado1["codigo"], cod_original)
+        self.assertEqual(achado2["categoria"], "ESQUELETO AXIAL")
+        self.assertEqual(achado2["subcategoria"], "SEIOS DA FACE")
+
+        # 4. Tipos que não são exame ignoram categoria/subcategoria (mantêm vazio)
+        st, _, raw = self._req(
+            "/api/cadastros",
+            "POST",
+            {"tipo": "medico", "nome": "DR CAT TESTE", "categoria": "QUALQUER", "subcategoria": "SUB"},
+            token=token_adm,
+        )
+        self.assertEqual(st, 201)
+        med = json.loads(raw.decode())
+        self.assertEqual(med["categoria"], "")
+        self.assertEqual(med["subcategoria"], "")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
