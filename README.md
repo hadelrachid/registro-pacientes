@@ -17,6 +17,10 @@
   </a>
 </p>
 
+<p align="center">
+  <strong>🇧🇷 Português</strong> · <a href="README-en.md">🇺🇸 English</a>
+</p>
+
 ---
 
 ## Por que este projeto existe?
@@ -156,6 +160,9 @@ Queremos evoluir este projeto para que **qualquer UPA, pronto-socorro ou clínic
 ## Como Contribuir
 
 Contribuições de todos os níveis são bem-vindas — desde correções de bugs e melhorias de acessibilidade até novos recursos DICOM/HL7!
+
+> **🤖 Usando Inteligência Artificial para ajudar no desenvolvimento ou auditoria?**  
+> Recomendamos utilizar o projeto [**Update-Project**](https://github.com/hadelrachid/update-project) para consolidar e mapear o código-fonte atualizado antes de enviar contexto para uma IA (ChatGPT, Claude, Gemini etc.). Isso garante que a IA audite o código **real** do projeto — evitando alucinações, invenção de rotas inexistentes ou quebras de compatibilidade.
 
 1. Faça um **Fork** do repositório e crie uma branch para sua melhoria:
    ```bash
