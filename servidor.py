@@ -633,6 +633,30 @@ def inicializar_banco() -> dict:
                 )
             conn.commit()
 
+            # Migração única: define ASCII puro (sem acentos no CR/DR) como padrão na Worklist DICOM
+            ja_mig_ascii = conn.execute(
+                "SELECT valor FROM meta WHERE chave = 'migracao_mwl_ascii_padrao'"
+            ).fetchone()
+            if not ja_mig_ascii:
+                row_mwl = conn.execute(
+                    "SELECT valor FROM meta WHERE chave = 'mwl_config'"
+                ).fetchone()
+                if row_mwl and row_mwl["valor"]:
+                    try:
+                        cfg_m = json.loads(row_mwl["valor"])
+                        if isinstance(cfg_m, dict):
+                            cfg_m["remover_acentos"] = True
+                            conn.execute(
+                                "INSERT OR REPLACE INTO meta (chave, valor) VALUES ('mwl_config', ?)",
+                                (json.dumps(cfg_m, ensure_ascii=False),),
+                            )
+                    except Exception:
+                        pass
+                conn.execute(
+                    "INSERT OR REPLACE INTO meta (chave, valor) VALUES ('migracao_mwl_ascii_padrao', '1')"
+                )
+                conn.commit()
+
             importados = 0
             ja_importado = conn.execute(
                 "SELECT valor FROM meta WHERE chave = 'importacao_excel'"
