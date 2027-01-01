@@ -70,7 +70,7 @@ Em vez de criar dezenas de camadas abstratas difíceis de manter em ambiente hos
 
 ---
 
-## O que o sistema já faz (`v1.7.0`)
+## O que o sistema já faz (`v1.7.1`)
 
 ### 1. Identidade Visual Configurável (White-Label para qualquer Unidade)
 * **Título, Subtítulo, Logotipo e Formato de ID PACS personalizáveis** diretamente em **🔐 Admin → 🗄️ Arquivo & Limpeza** (sem editar código).

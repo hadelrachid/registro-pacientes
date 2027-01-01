@@ -70,7 +70,7 @@ Instead of creating dozens of abstract layers that are hard to maintain in restr
 
 ---
 
-## Features (`v1.7.0`)
+## Features (`v1.7.1`)
 
 ### 1. White-Label Unit Branding & PACS PatientID Generator
 * **Customizable Title, Subtitle, Logo, and PACS ID Format** directly in **🔐 Admin → 🗄️ Arquivo & Limpeza** (no code edits).
