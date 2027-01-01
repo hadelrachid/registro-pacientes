@@ -703,7 +703,9 @@ document.addEventListener('keydown', (e) => {
   }
 });
 document.addEventListener('click', (e) => {
-  if (examesMultiBox && !examesMultiBox.contains(e.target)) {
+  if (!examesMultiBox || !examesMultiBox.classList.contains('aberto')) return;
+  const caminho = typeof e.composedPath === 'function' ? e.composedPath() : [];
+  if (!examesMultiBox.contains(e.target) && !caminho.includes(examesMultiBox)) {
     fecharPainelExames();
   }
 });
@@ -714,6 +716,7 @@ if (examesCatTabsEl) {
   examesCatTabsEl.addEventListener('click', (e) => {
     const btn = e.target.closest('button[data-cat]');
     if (!btn) return;
+    e.stopPropagation();
     categoriaExameAtiva = btn.dataset.cat;
     renderMultiExames();
   });
@@ -855,18 +858,23 @@ function alternarExameForm(nome) {
 examesOpcoesEl.addEventListener('click', (e) => {
   const btn = e.target.closest('button[data-exame]');
   if (!btn) return;
+  e.stopPropagation();
+  const scrollAntes = examesOpcoesEl.scrollTop;
   alternarExameForm(btn.dataset.exame);
+  examesOpcoesEl.scrollTop = scrollAntes;
 });
 
 examesSelecionadosEl.addEventListener('click', (e) => {
   const btn = e.target.closest('button[data-remover-exame]');
   if (!btn) return;
+  e.stopPropagation();
   alternarExameForm(btn.dataset.removerExame);
 });
 
 filtroExamesForm.addEventListener('input', renderMultiExames);
 
-btnLimparExames.addEventListener('click', () => {
+btnLimparExames.addEventListener('click', (e) => {
+  e.stopPropagation();
   examesSelecionadosForm = [];
   incidenciasInput.value = 1;
   renderMultiExames();
