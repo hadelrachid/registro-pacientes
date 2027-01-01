@@ -102,10 +102,11 @@ function preencherFiltrosEstudo(resetar = false) {
     if (r.clinica) clinicas.add(String(r.clinica).trim());
   });
 
-  function fill(sel, vals) {
+  function fill(sel, vals, ordenarFn = null) {
     const atual = resetar ? '' : sel.value;
     while (sel.options.length > 1) sel.remove(1);
-    [...vals].sort().forEach(v => {
+    const ordenados = ordenarFn ? ordenarFn(vals) : [...vals].sort();
+    ordenados.forEach(v => {
       const opt = document.createElement('option');
       opt.value = v; opt.textContent = v;
       sel.appendChild(opt);
@@ -113,7 +114,8 @@ function preencherFiltrosEstudo(resetar = false) {
     if (atual && [...vals].includes(atual)) sel.value = atual;
   }
 
-  fill(selMes, meses);
+  const sortMeses = typeof ordenarMesesBR === 'function' ? ordenarMesesBR : null;
+  fill(selMes, meses, sortMeses);
   fill(selTec, tecnicos);
   fill(selCli, clinicas);
 }

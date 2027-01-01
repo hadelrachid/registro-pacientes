@@ -1105,7 +1105,7 @@ def salvar_config_mwl(nova_cfg: dict) -> dict:
     combinada["station_aet"] = str(combinada.get("station_aet") or "").strip().upper()[:16]
     combinada["station_name"] = str(combinada.get("station_name") or "UPA_RADIOLOGIA").strip()[:16]
     combinada["instituicao"] = str(combinada.get("instituicao") or "UPA 24 H - EUGENIO DE MELO").strip()[:64]
-    combinada["remover_acentos"] = bool(combinada.get("remover_acentos", False))
+    combinada["remover_acentos"] = bool(combinada.get("remover_acentos", True))
     combinada["apenas_pendentes"] = bool(combinada.get("apenas_pendentes", True))
     combinada["sps_por_exame"] = bool(combinada.get("sps_por_exame", False))
     combinada["modo_restrito"] = bool(combinada.get("modo_restrito", False))
@@ -2914,17 +2914,24 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
                         if sps_modo not in ("HERDAR", "AGRUPADO", "INDIVIDUAL"):
                             sps_modo = "HERDAR"
 
-                        conn.execute(
-                            """
-                            UPDATE equipamentos_dicom
-                            SET nome = ?, fabricante = ?, modelo = ?, modalidade = ?, calling_aet = ?,
-                                station_aet = ?, station_name = ?, ip_permitido = ?, codificacao = ?,
-                                sps_modo = ?, ativo = ?, observacoes = ?
-                            WHERE id = ?
-                            """,
-                            (nome, fabricante, modelo, modalidade, calling_aet, station_aet, station_name,
-                             ip_permitido, codificacao, sps_modo, ativo, observacoes, eq_id),
-                        )
+                        try:
+                            conn.execute(
+                                """
+                                UPDATE equipamentos_dicom
+                                SET nome = ?, fabricante = ?, modelo = ?, modalidade = ?, calling_aet = ?,
+                                    station_aet = ?, station_name = ?, ip_permitido = ?, codificacao = ?,
+                                    sps_modo = ?, ativo = ?, observacoes = ?
+                                WHERE id = ?
+                                """,
+                                (nome, fabricante, modelo, modalidade, calling_aet, station_aet, station_name,
+                                 ip_permitido, codificacao, sps_modo, ativo, observacoes, eq_id),
+                            )
+                        except sqlite3.IntegrityError:
+                            self._enviar_json(
+                                {"ok": False, "erro": f"Já existe outro equipamento com Calling AE Title '{calling_aet}'."},
+                                HTTPStatus.CONFLICT,
+                            )
+                            return
                         registrar_evento_auditoria(
                             "EQUIPAMENTO_DICOM_ATUALIZADO",
                             operador="ADMIN",
@@ -3133,10 +3140,27 @@ class RadiologiaHandler(BaseHTTPRequestHandler):
                         if not novo_nome:
                             self._enviar_json({"ok": False, "erro": "Nome não pode ficar vazio."}, HTTPStatus.BAD_REQUEST)
                             return
-                        conn.execute(
-                            "UPDATE cadastros SET nome = ?, ativo = ?, codigo = ?, categoria = ?, subcategoria = ? WHERE id = ?",
-                            (novo_nome, novo_ativo, novo_codigo, nova_cat, nova_sub, cad_id),
-                        )
+                        dup = conn.execute(
+                            "SELECT id FROM cadastros WHERE tipo = ? AND LOWER(nome) = LOWER(?) AND id != ?",
+                            (atual["tipo"], novo_nome, cad_id),
+                        ).fetchone()
+                        if dup:
+                            self._enviar_json(
+                                {"ok": False, "erro": f"Já existe um cadastro '{novo_nome}' neste grupo."},
+                                HTTPStatus.CONFLICT,
+                            )
+                            return
+                        try:
+                            conn.execute(
+                                "UPDATE cadastros SET nome = ?, ativo = ?, codigo = ?, categoria = ?, subcategoria = ? WHERE id = ?",
+                                (novo_nome, novo_ativo, novo_codigo, nova_cat, nova_sub, cad_id),
+                            )
+                        except sqlite3.IntegrityError:
+                            self._enviar_json(
+                                {"ok": False, "erro": f"Já existe um cadastro '{novo_nome}' neste grupo."},
+                                HTTPStatus.CONFLICT,
+                            )
+                            return
                         det_cat = f" [{nova_cat}/{nova_sub}]" if (nova_cat or nova_sub) else ""
                         registrar_evento_auditoria(
                             "CADASTRO_ATUALIZADO",

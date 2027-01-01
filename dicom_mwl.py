@@ -35,7 +35,7 @@ CONFIG_MWL_PADRAO = {
     "station_aet": "",          # fallback legado quando vazio
     "station_name": "UPA_RADIOLOGIA",
     "instituicao": "UPA 24 H - EUGENIO DE MELO",
-    "remover_acentos": False,   # False = ISO_IR 100 (Latin-1); True = ASCII puro
+    "remover_acentos": True,    # True = ASCII puro (ISO_IR 6 — recomendado p/ CR/DR); False = ISO_IR 100 (Latin-1)
     "apenas_pendentes": True,   # True = envia apenas registros com mwl_status='PENDENTE'
     "sps_por_exame": False,     # False = 1 SPS agrupado; True = 1 SPS por exame
     "modo_restrito": False,     # True = aceita apenas Calling AE / IP dos perfis CR e DR
@@ -176,7 +176,7 @@ def _montar_dataset_mwl(
     station_name_resp: str,
     mapa_codigos: dict = None,
 ) -> "Dataset":
-    rem = bool(cfg.get("remover_acentos", False))
+    rem = bool(cfg.get("remover_acentos", True))
     ds = Dataset()
     ds.SpecificCharacterSet = "ISO_IR 6" if rem else "ISO_IR 100"
 
