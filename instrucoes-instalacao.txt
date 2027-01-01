@@ -1,6 +1,6 @@
 ==================================================================
   INSTRUÇÕES DE INSTALAÇÃO — REGISTRO DE RADIOLOGIA (MINI-RIS)
-  Versão: v1.7.1  |  100% Portátil (Python Embeddable + SQLite)
+  Versão: v1.7.2  |  100% Portátil (Python Embeddable + SQLite)
 ==================================================================
 
 1) PRIMEIRA VEZ (INSTALAÇÃO EM 1 CLIQUE — SEM PRECISAR DE PYTHON)

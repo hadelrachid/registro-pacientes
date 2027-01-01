@@ -63,7 +63,7 @@ LOGO_CUSTOM_PATH = DATA_DIR / "logo_custom.png"
 LOGO_PADRAO_PATH = BASE_DIR / "img" / "logo.png"
 EXCEL_ORIGEM = DATA_DIR / "REGISTRO DE PACIENTES.xlsx"
 
-APP_VERSION = "v1.7.1"
+APP_VERSION = "v1.7.2"
 IDENTIDADE_PADRAO = {
     "titulo": "UPA 24 H - Eugênio de Melo",
     "subtitulo": "Prefeitura de São José dos Campos/SP",
