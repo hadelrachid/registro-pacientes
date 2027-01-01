@@ -838,12 +838,13 @@ class TestSistemaRadiologia(unittest.TestCase):
         self.assertEqual(st, 200)
         self.assertEqual(json.loads(raw.decode())["identidade"]["pacs_id_sigla"], "NH")
 
-        from dicom_mwl import _montar_dataset_mwl
-        ds_pacs = _montar_dataset_mwl(
-            {"id": 1, "numero": 1, "data_hora": "2026-12-27 00:11:00", "nome": "JOAO", "faa": "2213", "patient_id_pacs": "EM A2213/27/12/2026", "clinica": "ADULTO", "exames": "TORAX PA"},
-            mesclar_config_mwl({}), "DX", "VXVUE", "DR_VXVUE",
-        )
-        self.assertEqual(str(ds_pacs.PatientID), "EM A2213/27/12/2026")
+        if DICOM_DISPONIVEL:
+            from dicom_mwl import _montar_dataset_mwl
+            ds_pacs = _montar_dataset_mwl(
+                {"id": 1, "numero": 1, "data_hora": "2026-12-27 00:11:00", "nome": "JOAO", "faa": "2213", "patient_id_pacs": "EM A2213/27/12/2026", "clinica": "ADULTO", "exames": "TORAX PA"},
+                mesclar_config_mwl({}), "DX", "VXVUE", "DR_VXVUE",
+            )
+            self.assertEqual(str(ds_pacs.PatientID), "EM A2213/27/12/2026")
 
     # 11. Mini-RIS Genérico: cadastro ilimitado de equipamentos/modalidades (US, CT, DX, CR) e overrides individuais
     def test_11_mwl_generico_multi_equipamentos(self):

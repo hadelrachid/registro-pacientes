@@ -856,8 +856,24 @@ form.addEventListener('submit', async (e) => {
 });
 
 /* ===== CONSULTA ===== */
+let filtroMesInicializado = false;
+
+function obterMesAtualBR() {
+  const d = new Date();
+  return String(d.getMonth() + 1).padStart(2, '0') + '/' + d.getFullYear();
+}
+
+function ordenarMesesBR(lista) {
+  return [...lista].sort((a, b) => {
+    const [ma, ya] = a.split('/').map(Number);
+    const [mb, yb] = b.split('/').map(Number);
+    return (yb * 100 + mb) - (ya * 100 + ma);
+  });
+}
+
 function preencherFiltros() {
-  const meses = new Set(), tecnicos = new Set(), clinicas = new Set();
+  const mesAtual = obterMesAtualBR();
+  const meses = new Set([mesAtual]), tecnicos = new Set(), clinicas = new Set();
   registros.forEach(r => {
     if (r.data && typeof r.data === 'string') {
       const m = r.data.match(/(\d{2})\/(\d{4})/);
@@ -867,17 +883,22 @@ function preencherFiltros() {
     if (r.clinica) clinicas.add(String(r.clinica).trim());
   });
 
-  function preencher(sel, valores) {
+  function preencher(sel, valores, ordenarFn = null) {
     const atual = sel.value;
     while (sel.options.length > 1) sel.remove(1);
-    [...valores].sort().forEach(v => {
+    const ordenados = ordenarFn ? ordenarFn(valores) : [...valores].sort();
+    ordenados.forEach(v => {
       const opt = document.createElement('option');
       opt.value = v; opt.textContent = v;
       sel.appendChild(opt);
     });
-    if (atual) sel.value = atual;
+    if (atual && [...valores].includes(atual)) sel.value = atual;
   }
-  preencher(filtroMes, meses);
+  preencher(filtroMes, meses, ordenarMesesBR);
+  if (!filtroMesInicializado) {
+    filtroMes.value = mesAtual;
+    filtroMesInicializado = true;
+  }
   preencher(filtroTecnico, tecnicos);
   preencher(filtroClinica, clinicas);
 }

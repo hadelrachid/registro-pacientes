@@ -267,13 +267,18 @@ function desenharGraficoDiaSemana(canvasId, chartInstance, m) {
 }
 
 /* ===== FILTROS DO DASHBOARD ===== */
+let dashMesInicializado = false;
+
 function preencherFiltrosDash() {
   const dashMes = document.getElementById('dashMes');
   const dashTecnico = document.getElementById('dashTecnico');
   const dashClinica = document.getElementById('dashClinica');
   if (!dashMes || !dashTecnico || !dashClinica) return;
 
-  const meses = new Set(), tecnicos = new Set(), clinicas = new Set();
+  const mesAtual = typeof obterMesAtualBR === 'function'
+    ? obterMesAtualBR()
+    : (String(new Date().getMonth() + 1).padStart(2, '0') + '/' + new Date().getFullYear());
+  const meses = new Set([mesAtual]), tecnicos = new Set(), clinicas = new Set();
   registros.forEach(r => {
     if (r.data && typeof r.data === 'string') {
       const m = r.data.match(/(\d{2})\/(\d{4})/);
@@ -283,17 +288,23 @@ function preencherFiltrosDash() {
     if (r.clinica) clinicas.add(String(r.clinica).trim());
   });
 
-  function preencher(sel, valores) {
+  function preencher(sel, valores, ordenarFn = null) {
     const atual = sel.value;
     while (sel.options.length > 1) sel.remove(1);
-    [...valores].sort().forEach(v => {
+    const ordenados = ordenarFn ? ordenarFn(valores) : [...valores].sort();
+    ordenados.forEach(v => {
       const opt = document.createElement('option');
       opt.value = v; opt.textContent = v;
       sel.appendChild(opt);
     });
-    if (atual) sel.value = atual;
+    if (atual && [...valores].includes(atual)) sel.value = atual;
   }
-  preencher(dashMes, meses);
+  const sortMeses = typeof ordenarMesesBR === 'function' ? ordenarMesesBR : null;
+  preencher(dashMes, meses, sortMeses);
+  if (!dashMesInicializado) {
+    dashMes.value = mesAtual;
+    dashMesInicializado = true;
+  }
   preencher(dashTecnico, tecnicos);
   preencher(dashClinica, clinicas);
 }
